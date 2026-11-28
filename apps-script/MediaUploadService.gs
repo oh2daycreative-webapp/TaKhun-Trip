@@ -1,7 +1,13 @@
-// Admin place photo uploads (spec v5.2): upload action and helpers. Later tasks add read / save / delete.
+// Admin photo uploads: places (spec v5.2, phase 1) and routes (spec v6.0 D31, phase 2a). One implementation; each
+// kind of item is described by an entity descriptor (MediaUploadService_PLACE_ / MediaUploadService_ROUTE_). The place
+// actions keep their names, payloads and responses (frozen by scripts/test-media-upload-golden.js).
 // R2 is never called while the script lock is held (T8). No top-level service calls: safe in any load order.
 
 var MediaUploadService_WRITE_ROLES_ = ["super_admin", "editor"];
+// idKey: payload / response field; sheet + idColumn: where the item must exist; folder: R2 key folder; closed: statuses
+// that refuse upload and save (read, delete and retry always work, C4); limitCode: the per-item limit error.
+var MediaUploadService_PLACE_ = { type: "place", idKey: "place_id", sheet: "places", idColumn: "place_id", folder: "places", closed: ["archived"], limitCode: "LIMIT_PLACE", limitKey: "per_place" };
+var MediaUploadService_ROUTE_ = { type: "route", idKey: "route_id", sheet: "routes", idColumn: "route_id", folder: "routes", closed: ["archived", "deleted"], limitCode: "LIMIT_ROUTE", limitKey: "per_route" };
 var MediaUploadService_PLACE_ID_PATTERN_ = /^[A-Za-z0-9][A-Za-z0-9_-]{0,99}$/;
 var MediaUploadService_UPLOAD_KEYS_ = ["place_id", "format", "large_b64", "small_b64"];
 var MediaUploadService_UPLOAD_OPTIONAL_KEYS_ = ["caption_th", "caption_en"];
@@ -21,6 +27,11 @@ var MediaUploadService_MESSAGES_ = {
   OUTCOME_UNKNOWN: "ไม่แน่ใจผล · กรุณาโหลดรายการรูปใหม่เพื่อตรวจ ไม่ต้องส่งซ้ำ",
   SERVER_ERROR: "เกิดข้อผิดพลาดของระบบ"
 };
+// Route answers use route wording; every other message is shared with places.
+var MediaUploadService_ROUTE_MESSAGES_ = {
+  NOT_FOUND: "ไม่พบเส้นทางหรือรูปนี้",
+  LIMIT_ROUTE: "เส้นทางนี้มีรูปครบ 20 รูปแล้ว ลบรูปเดิมก่อนจึงจะเพิ่มได้"
+};
 var MediaUploadService_IMAGE_REASONS_ = {
   IMAGE_FORMAT: ["format", "ไฟล์ต้องเป็นรูป WebP หรือ JPEG"],
   IMAGE_EXIF: ["exif", "รูปยังมีข้อมูลแฝง (EXIF/GPS) กรุณาเลือกรูปใหม่"],
@@ -32,15 +43,19 @@ var MediaUploadService_IMAGE_REASONS_ = {
 
 // ---- 5a helpers ----
 
-// Keys for one photo: uploads/places/<lower-case place id>/<first 32 hex of SHA-256 of the large file>-(1600|800).<ext>.
-function MediaUploadService_keys_(placeId, sha256, format) {
-  var segment = String(placeId).toLowerCase();
+// Keys for one photo: uploads/<places|routes>/<lower-case id>/<first 32 hex of SHA-256 of the large file>-(1600|800).<ext>.
+function MediaUploadService_entityKeys_(entity, id, sha256, format) {
+  var segment = String(id).toLowerCase();
   if (!/^[a-z0-9][a-z0-9-]{0,63}$/.test(segment) || !/^[a-f0-9]{64}$/.test(sha256) || (format !== "webp" && format !== "jpeg")) {
     throw new Error("VALIDATION_ERROR");
   }
-  var stem = "uploads/places/" + segment + "/" + sha256.slice(0, 32);
+  var stem = "uploads/" + entity.folder + "/" + segment + "/" + sha256.slice(0, 32);
   var ext = format === "jpeg" ? "jpg" : "webp";
   return { large: stem + "-1600." + ext, small: stem + "-800." + ext };
+}
+
+function MediaUploadService_keys_(placeId, sha256, format) {
+  return MediaUploadService_entityKeys_(MediaUploadService_PLACE_, placeId, sha256, format);
 }
 
 // Thailand has no daylight saving time: Bangkok day = UTC + 7 h.
@@ -61,14 +76,21 @@ function MediaUploadService_caption_(value) {
 // Validates the upload payload shape. Base64 strings longer than the byte caps allow are refused here (IMAGE_SIZE),
 // before any decoding.
 function MediaUploadService_uploadPayload_(payload) {
+  return MediaUploadService_entityUploadPayload_(MediaUploadService_PLACE_, payload);
+}
+
+// Same as above for any entity: the id field is entity.idKey. The result keeps that field name.
+function MediaUploadService_entityUploadPayload_(entity, payload) {
   if (!payload || typeof payload !== "object" || Array.isArray(payload)) throw new Error("VALIDATION_ERROR");
   var keys = Object.keys(payload);
-  var allowed = MediaUploadService_UPLOAD_KEYS_.concat(MediaUploadService_UPLOAD_OPTIONAL_KEYS_);
+  var required = [entity.idKey].concat(MediaUploadService_UPLOAD_KEYS_.slice(1));
+  var allowed = required.concat(MediaUploadService_UPLOAD_OPTIONAL_KEYS_);
   if (keys.some(function (key) { return allowed.indexOf(key) === -1; }) ||
-      MediaUploadService_UPLOAD_KEYS_.some(function (key) { return keys.indexOf(key) === -1; })) {
+      required.some(function (key) { return keys.indexOf(key) === -1; })) {
     throw new Error("VALIDATION_ERROR");
   }
-  if (typeof payload.place_id !== "string" || !MediaUploadService_PLACE_ID_PATTERN_.test(payload.place_id) ||
+  var id = payload[entity.idKey];
+  if (typeof id !== "string" || !MediaUploadService_PLACE_ID_PATTERN_.test(id) ||
       MediaUploadSchema_FORMATS_.indexOf(payload.format) === -1 ||
       typeof payload.large_b64 !== "string" || !payload.large_b64 || typeof payload.small_b64 !== "string" || !payload.small_b64) {
     throw new Error("VALIDATION_ERROR");
@@ -79,10 +101,11 @@ function MediaUploadService_uploadPayload_(payload) {
       payload.small_b64.length > Math.ceil(MediaImageCheck_MAX_SMALL_BYTES_ / 3) * 4) {
     throw new Error("IMAGE_SIZE");
   }
-  return {
-    place_id: payload.place_id, format: payload.format, large_b64: payload.large_b64, small_b64: payload.small_b64,
-    caption_th: captionTh, caption_en: captionEn
-  };
+  var result = {};
+  result[entity.idKey] = id;
+  result.format = payload.format; result.large_b64 = payload.large_b64; result.small_b64 = payload.small_b64;
+  result.caption_th = captionTh; result.caption_en = captionEn;
+  return result;
 }
 
 // T5: text starting with = + - @ is written with a leading apostrophe; the sheet may consume it, so verification
@@ -110,21 +133,24 @@ function MediaUploadService_prepareRow_(sheet, rowNumber, columns) {
 
 // ---- 5b: upload action ----
 
-function MediaUploadService_response_(code, reason) {
+// overrides (optional): entity-specific messages (routes), consulted before the shared ones.
+function MediaUploadService_response_(code, reason, overrides) {
   if (reason) {
     var image = MediaUploadService_IMAGE_REASONS_[reason];
     return { ok: false, error: { code: "IMAGE_REJECTED", reason: image[0], message: image[1] } };
   }
-  var known = Object.prototype.hasOwnProperty.call(MediaUploadService_MESSAGES_, code) ? code : "SERVER_ERROR";
-  return { ok: false, error: { code: known, message: MediaUploadService_MESSAGES_[known] } };
+  var has = Object.prototype.hasOwnProperty;
+  var extra = overrides || {};
+  var known = has.call(extra, code) || has.call(MediaUploadService_MESSAGES_, code) ? code : "SERVER_ERROR";
+  return { ok: false, error: { code: known, message: has.call(extra, known) ? extra[known] : MediaUploadService_MESSAGES_[known] } };
 }
 
 // Auth + write role, then the operation. Errors become fixed codes with Thai messages; nothing else leaks.
-function MediaUploadService_executeWrite_(token, operation) {
-  return MediaUploadService_execute_(token, MediaUploadService_WRITE_ROLES_, operation);
+function MediaUploadService_executeWrite_(token, operation, overrides) {
+  return MediaUploadService_execute_(token, MediaUploadService_WRITE_ROLES_, operation, overrides);
 }
 
-function MediaUploadService_execute_(token, roles, operation) {
+function MediaUploadService_execute_(token, roles, operation, overrides) {
   try {
     var admin = AuthService_requireAdmin_(token);
     if (!admin || roles.indexOf(admin.role) === -1) throw new Error("FORBIDDEN");
@@ -132,8 +158,12 @@ function MediaUploadService_execute_(token, roles, operation) {
   } catch (error) {
     var code = error && typeof error.message === "string" ? error.message : "";
     if (Object.prototype.hasOwnProperty.call(MediaUploadService_IMAGE_REASONS_, code)) return MediaUploadService_response_("", code);
-    return MediaUploadService_response_(code);
+    return MediaUploadService_response_(code, "", overrides);
   }
+}
+
+function MediaUploadService_messagesFor_(entity) {
+  return entity === MediaUploadService_ROUTE_ ? MediaUploadService_ROUTE_MESSAGES_ : null;
 }
 
 function MediaUploadService_decode_(text) {
@@ -150,38 +180,46 @@ function MediaUploadService_uploadTable_() {
   return table;
 }
 
-// Writes need a place that exists and is not archived; reads (allowArchived) only need it to exist.
-function MediaUploadService_requirePlace_(placeId, allowArchived) {
+// Writes need an item that exists and is not closed (place: archived; route: archived or deleted); reads, deletes and
+// retries (allowClosed) only need it to exist.
+function MediaUploadService_requireEntity_(entity, id, allowClosed) {
   var table;
-  try { table = SheetService_readTable_("places", ["place_id", "status"]); } catch (_placesError) { throw new Error("SERVER_ERROR"); }
-  var match = table.rows.filter(function (entry) { return entry.values.place_id === placeId; });
-  if (match.length !== 1 || (!allowArchived && String(match[0].values.status) === "archived")) throw new Error("NOT_FOUND");
+  try { table = SheetService_readTable_(entity.sheet, [entity.idColumn, "status"]); } catch (_entityError) { throw new Error("SERVER_ERROR"); }
+  var match = table.rows.filter(function (entry) { return entry.values[entity.idColumn] === id; });
+  if (match.length !== 1 || (!allowClosed && entity.closed.indexOf(String(match[0].values.status)) !== -1)) throw new Error("NOT_FOUND");
 }
 
-// {place_id} with exactly that key.
-function MediaUploadService_placePayload_(payload) {
+// {<idKey>} with exactly that key.
+function MediaUploadService_idPayload_(entity, payload) {
+  var id = payload && typeof payload === "object" && !Array.isArray(payload) ? payload[entity.idKey] : undefined;
   if (!payload || typeof payload !== "object" || Array.isArray(payload) || Object.keys(payload).length !== 1 ||
-      typeof payload.place_id !== "string" || !MediaUploadService_PLACE_ID_PATTERN_.test(payload.place_id)) {
+      typeof id !== "string" || !MediaUploadService_PLACE_ID_PATTERN_.test(id)) {
     throw new Error("VALIDATION_ERROR");
   }
-  return payload.place_id;
+  return id;
 }
 
-function MediaUploadService_activeForPlace_(table, placeId) {
+// Active rows of one item. Rows of another entity_type (or a blank one) never match, so a route and a place with the
+// same id never see each other's photos.
+function MediaUploadService_activeFor_(entity, table, id) {
   return table.rows.filter(function (entry) {
-    return entry.values.entity_type === "place" && entry.values.entity_id === placeId && entry.values.status === "active";
+    return entry.values.entity_type === entity.type && entry.values.entity_id === id && entry.values.status === "active";
   });
 }
 
-// Returns the existing active row for the same photo (duplicate), or throws LIMIT_PLACE / LIMIT_DAILY.
-function MediaUploadService_checkLimits_(table, placeId, sha256, dailyLimit, nowIso) {
-  var activeRows = MediaUploadService_activeForPlace_(table, placeId);
+// Rows created on the Bangkok day of nowIso, of every entity type: one shared daily quota (D10, D31).
+function MediaUploadService_todayCount_(table, nowIso) {
+  var today = MediaUploadService_bangkokDay_(nowIso);
+  return table.rows.filter(function (entry) { return MediaUploadService_bangkokDay_(String(entry.values.created_at)) === today; }).length;
+}
+
+// Returns the existing active row for the same photo (duplicate), or throws the per-item limit / LIMIT_DAILY.
+function MediaUploadService_entityLimits_(entity, table, id, sha256, dailyLimit, nowIso) {
+  var activeRows = MediaUploadService_activeFor_(entity, table, id);
   var duplicate = activeRows.filter(function (entry) { return entry.values.sha256 === sha256; })[0];
   if (duplicate) return duplicate;
-  if (activeRows.length >= MediaUploadSchema_PER_PLACE_LIMIT_) throw new Error("LIMIT_PLACE");
-  var today = MediaUploadService_bangkokDay_(nowIso);
-  var todayCount = table.rows.filter(function (entry) { return MediaUploadService_bangkokDay_(String(entry.values.created_at)) === today; }).length;
-  if (todayCount >= dailyLimit) throw new Error("LIMIT_DAILY");
+  if (activeRows.length >= MediaUploadSchema_PER_PLACE_LIMIT_) throw new Error(entity.limitCode);
+  if (MediaUploadService_todayCount_(table, nowIso) >= dailyLimit) throw new Error("LIMIT_DAILY");
   return null;
 }
 
@@ -189,15 +227,17 @@ function MediaUploadService_plainText_(value) {
   return String(value).replace(/^'(?=[=+\-@])/, "");
 }
 
-function MediaUploadService_item_(values) {
-  return {
-    upload_id: values.upload_id, place_id: values.entity_id, sort_order: Number(values.sort_order), is_cover: values.is_cover === "true",
-    format: values.format, key_large: values.key_large, key_small: values.key_small,
-    width_large: Number(values.width_large), height_large: Number(values.height_large),
-    width_small: Number(values.width_small), height_small: Number(values.height_small),
-    caption_th: MediaUploadService_plainText_(values.caption_th), caption_en: MediaUploadService_plainText_(values.caption_en),
-    created_at: values.created_at
-  };
+// The admin item; the id field is place_id for places (unchanged) or entity.idKey.
+function MediaUploadService_item_(values, entity) {
+  var item = { upload_id: values.upload_id };
+  item[(entity || MediaUploadService_PLACE_).idKey] = values.entity_id;
+  item.sort_order = Number(values.sort_order); item.is_cover = values.is_cover === "true";
+  item.format = values.format; item.key_large = values.key_large; item.key_small = values.key_small;
+  item.width_large = Number(values.width_large); item.height_large = Number(values.height_large);
+  item.width_small = Number(values.width_small); item.height_small = Number(values.height_small);
+  item.caption_th = MediaUploadService_plainText_(values.caption_th); item.caption_en = MediaUploadService_plainText_(values.caption_en);
+  item.created_at = values.created_at;
+  return item;
 }
 
 // Keys used by any active row (both sizes). Throws when media_uploads cannot be read.
@@ -279,13 +319,14 @@ function MediaUploadService_appendVerified_(sheetName, headers, record, idField)
   return rowNumber;
 }
 
-function MediaUploadService_audit_(admin, action, placeId, description, occurredAt) {
+// entity (optional): place when omitted; the audit row's entity_type is entity.type.
+function MediaUploadService_audit_(admin, action, placeId, description, occurredAt, entity) {
   try {
     var table = SheetService_readTable_("activity_logs", MediaUploadService_AUDIT_HEADERS_);
     var auditId = Utilities.getUuid();
     if (table.rows.some(function (entry) { return entry.values.audit_id === auditId || entry.values.log_id === auditId; })) return "unconfirmed";
     var record = {
-      log_id: auditId, admin_id: admin.admin_id, action: action, entity_type: "place", entity_id: placeId,
+      log_id: auditId, admin_id: admin.admin_id, action: action, entity_type: (entity || MediaUploadService_PLACE_).type, entity_id: placeId,
       description: description, created_at: occurredAt, audit_id: auditId, actor_admin_id: admin.admin_id, occurred_at: occurredAt
     };
     MediaUploadService_appendVerified_("activity_logs", table.headers, record, "audit_id");
@@ -298,19 +339,24 @@ function MediaUploadService_audit_(admin, action, placeId, description, occurred
 // adminUploadPlaceImage_: one photo (two sizes) per request (spec T2, T3, T8, D1, D6, D9-D13, D16-D18, D23).
 // Order: checks -> PUT both files (no lock) -> lock: re-check, append + verify row, audit -> unlock.
 function adminUploadPlaceImage_(token, payload) {
+  return MediaUploadService_uploadImage_(MediaUploadService_PLACE_, token, payload);
+}
+
+function MediaUploadService_uploadImage_(entity, token, payload) {
   return MediaUploadService_executeWrite_(token, function (admin) {
-    var input = MediaUploadService_uploadPayload_(payload);
+    var input = MediaUploadService_entityUploadPayload_(entity, payload);
+    var id = input[entity.idKey];
     var settings = MediaUploadSchema_settings_();
     if (!settings.enabled) throw new Error("UPLOAD_DISABLED");
     var largeBytes = MediaUploadService_decode_(input.large_b64);
     var smallBytes = MediaUploadService_decode_(input.small_b64);
     var checked = MediaImageCheck_checkPair_(largeBytes, smallBytes, input.format);
-    MediaUploadService_requirePlace_(input.place_id);
+    MediaUploadService_requireEntity_(entity, id, false);
     var sha256 = R2SigV4_sha256Hex_(largeBytes);
-    var keys = MediaUploadService_keys_(input.place_id, sha256, input.format);
+    var keys = MediaUploadService_entityKeys_(entity, id, sha256, input.format);
     var nowIso = new Date().toISOString();
-    var duplicate = MediaUploadService_checkLimits_(MediaUploadService_uploadTable_(), input.place_id, sha256, settings.dailyLimit, nowIso);
-    if (duplicate) return { item: MediaUploadService_item_(duplicate.values), duplicate: true, audit_status: "not_needed" };
+    var duplicate = MediaUploadService_entityLimits_(entity, MediaUploadService_uploadTable_(), id, sha256, settings.dailyLimit, nowIso);
+    if (duplicate) return { item: MediaUploadService_item_(duplicate.values, entity), duplicate: true, audit_status: "not_needed" };
 
     var bytesByKey = {};
     bytesByKey[keys.large] = largeBytes;
@@ -330,13 +376,13 @@ function adminUploadPlaceImage_(token, payload) {
     try {
       result = MediaUploadService_withLock_(function () {
         var table = MediaUploadService_uploadTable_();
-        var raced = MediaUploadService_checkLimits_(table, input.place_id, sha256, settings.dailyLimit, nowIso);
-        if (raced) return { item: MediaUploadService_item_(raced.values), duplicate: true, audit_status: "not_needed" };
-        var sortOrder = MediaUploadService_activeForPlace_(table, input.place_id).reduce(function (max, entry) {
+        var raced = MediaUploadService_entityLimits_(entity, table, id, sha256, settings.dailyLimit, nowIso);
+        if (raced) return { item: MediaUploadService_item_(raced.values, entity), duplicate: true, audit_status: "not_needed" };
+        var sortOrder = MediaUploadService_activeFor_(entity, table, id).reduce(function (max, entry) {
           return Math.max(max, Number(entry.values.sort_order) || 0);
         }, 0) + 1;
         var record = {
-          upload_id: "UPL-" + Utilities.getUuid(), entity_type: "place", entity_id: input.place_id, status: "active", object_state: "stored",
+          upload_id: "UPL-" + Utilities.getUuid(), entity_type: entity.type, entity_id: id, status: "active", object_state: "stored",
           is_cover: "false", sort_order: String(sortOrder), format: input.format, sha256: sha256, key_large: keys.large, key_small: keys.small,
           width_large: String(checked.large.width), height_large: String(checked.large.height), bytes_large: String(checked.large.bytes),
           width_small: String(checked.small.width), height_small: String(checked.small.height), bytes_small: String(checked.small.bytes),
@@ -348,8 +394,8 @@ function adminUploadPlaceImage_(token, payload) {
         } finally {
           MediaUploadPublicService_invalidateUnderLock_(); // D6: the public read shows the change at once
         }
-        var auditStatus = MediaUploadService_audit_(admin, "MEDIA_UPLOAD", input.place_id, record.upload_id, nowIso);
-        return { item: MediaUploadService_item_(record), duplicate: false, audit_status: auditStatus };
+        var auditStatus = MediaUploadService_audit_(admin, "MEDIA_UPLOAD", id, record.upload_id, nowIso, entity);
+        return { item: MediaUploadService_item_(record, entity), duplicate: false, audit_status: auditStatus };
       });
     } catch (error) {
       // Only OUTCOME_UNKNOWN can mean a row was written; in every other case remove this request's files again
@@ -359,41 +405,47 @@ function adminUploadPlaceImage_(token, payload) {
     }
     if (!result.duplicate) result.files_verified = MediaUploadService_ensureStored_(bytesByKey);
     return result;
-  });
+  }, MediaUploadService_messagesFor_(entity));
 }
 
 // ---- task 6a: read ----
 
 var MediaUploadService_READ_ROLES_ = ["super_admin", "editor", "reviewer", "viewer"];
 
-function MediaUploadService_sortedActive_(table, placeId) {
-  return MediaUploadService_activeForPlace_(table, placeId).slice().sort(function (left, right) {
+// entity (optional): place when omitted.
+function MediaUploadService_sortedActive_(table, placeId, entity) {
+  return MediaUploadService_activeFor_(entity || MediaUploadService_PLACE_, table, placeId).slice().sort(function (left, right) {
     return (Number(left.values.sort_order) || 0) - (Number(right.values.sort_order) || 0) || left.sourceRowNumber - right.sourceRowNumber;
   });
 }
 
 // adminGetPlaceUploads_: the place's active photos in order, the switch state and the limits. Read-only, no R2.
 function adminGetPlaceUploads_(token, payload) {
+  return MediaUploadService_getUploads_(MediaUploadService_PLACE_, token, payload);
+}
+
+function MediaUploadService_getUploads_(entity, token, payload) {
   return MediaUploadService_execute_(token, MediaUploadService_READ_ROLES_, function (admin) {
-    var placeId = MediaUploadService_placePayload_(payload);
-    MediaUploadService_requirePlace_(placeId, true);
+    var id = MediaUploadService_idPayload_(entity, payload);
+    MediaUploadService_requireEntity_(entity, id, true);
     var table = MediaUploadService_uploadTable_();
     var settings = MediaUploadSchema_settings_();
-    var today = MediaUploadService_bangkokDay_(new Date().toISOString());
-    var todayCount = table.rows.filter(function (entry) { return MediaUploadService_bangkokDay_(String(entry.values.created_at)) === today; }).length;
+    var todayCount = MediaUploadService_todayCount_(table, new Date().toISOString());
+    var limits = {};
+    limits[entity.limitKey] = MediaUploadSchema_PER_PLACE_LIMIT_;
+    limits.daily_left = Math.max(0, settings.dailyLimit - todayCount);
+    limits.max_bytes_large = MediaImageCheck_MAX_LARGE_BYTES_;
+    limits.max_bytes_small = MediaImageCheck_MAX_SMALL_BYTES_;
     return {
       enabled: settings.enabled,
       can_write: MediaUploadService_WRITE_ROLES_.indexOf(admin.role) !== -1,
-      limits: {
-        per_place: MediaUploadSchema_PER_PLACE_LIMIT_, daily_left: Math.max(0, settings.dailyLimit - todayCount),
-        max_bytes_large: MediaImageCheck_MAX_LARGE_BYTES_, max_bytes_small: MediaImageCheck_MAX_SMALL_BYTES_
-      },
-      items: MediaUploadService_sortedActive_(table, placeId).map(function (entry) { return MediaUploadService_item_(entry.values); }),
+      limits: limits,
+      items: MediaUploadService_sortedActive_(table, id, entity).map(function (entry) { return MediaUploadService_item_(entry.values, entity); }),
       delete_pending: table.rows.filter(function (entry) {
-        return entry.values.entity_type === "place" && entry.values.entity_id === placeId && entry.values.object_state === "delete_pending";
+        return entry.values.entity_type === entity.type && entry.values.entity_id === id && entry.values.object_state === "delete_pending";
       }).length
     };
-  });
+  }, MediaUploadService_messagesFor_(entity));
 }
 
 // ---- task 6b: delete ----
@@ -456,19 +508,24 @@ function MediaUploadService_finishFileDelete_(uploadId, keys) {
 // adminDeletePlaceUpload_: removes a photo from the site at once (row first, D3/T8), then its files.
 // Allowed with the upload switch off (D11) and for archived places (C4: removal requests must always work).
 function adminDeletePlaceUpload_(token, payload) {
+  return MediaUploadService_deleteUpload_(MediaUploadService_PLACE_, token, payload);
+}
+
+function MediaUploadService_deleteUpload_(entity, token, payload) {
   return MediaUploadService_executeWrite_(token, function (admin) {
-    if (!payload || typeof payload !== "object" || Array.isArray(payload) || Object.keys(payload).sort().join(",") !== "expected_ids,place_id,upload_id" ||
-        typeof payload.place_id !== "string" || !MediaUploadService_PLACE_ID_PATTERN_.test(payload.place_id) ||
+    var expectedKeys = ["expected_ids", entity.idKey, "upload_id"].sort().join(",");
+    if (!payload || typeof payload !== "object" || Array.isArray(payload) || Object.keys(payload).sort().join(",") !== expectedKeys ||
+        typeof payload[entity.idKey] !== "string" || !MediaUploadService_PLACE_ID_PATTERN_.test(payload[entity.idKey]) ||
         typeof payload.upload_id !== "string" || !MediaUploadService_UPLOAD_ID_PATTERN_.test(payload.upload_id)) {
       throw new Error("VALIDATION_ERROR");
     }
-    var placeId = payload.place_id;
+    var placeId = payload[entity.idKey];
     var uploadId = payload.upload_id;
     var expectedIds = MediaUploadService_expectedIds_(payload.expected_ids);
-    MediaUploadService_requirePlace_(placeId, true);
+    MediaUploadService_requireEntity_(entity, placeId, true);
     var nowIso = new Date().toISOString();
     var keys = MediaUploadService_withLock_(function () {
-      var activeRows = MediaUploadService_sortedActive_(MediaUploadService_uploadTable_(), placeId);
+      var activeRows = MediaUploadService_sortedActive_(MediaUploadService_uploadTable_(), placeId, entity);
       MediaUploadService_assertExpected_(activeRows, expectedIds);
       var target = activeRows.filter(function (entry) { return entry.values.upload_id === uploadId; })[0];
       if (!target) throw new Error("NOT_FOUND");
@@ -480,21 +537,25 @@ function adminDeletePlaceUpload_(token, payload) {
       } finally {
         MediaUploadPublicService_invalidateUnderLock_(); // the photo leaves the public site at once
       }
-      return { large: target.values.key_large, small: target.values.key_small, audit: MediaUploadService_audit_(admin, "MEDIA_DELETE", placeId, uploadId, nowIso) };
+      return { large: target.values.key_large, small: target.values.key_small, audit: MediaUploadService_audit_(admin, "MEDIA_DELETE", placeId, uploadId, nowIso, entity) };
     });
     var fileDeleted = MediaUploadService_finishFileDelete_(uploadId, [keys.large, keys.small]);
     return { deleted: true, file_deleted: fileDeleted, audit_status: keys.audit };
-  });
+  }, MediaUploadService_messagesFor_(entity));
 }
 
 // adminRetryPlaceUploadDeletes_: finishes the file part of this place's delete_pending rows (no scheduled job, C7).
 // The photos already left the site and their deletes were audited, so no new audit row is written here.
 function adminRetryPlaceUploadDeletes_(token, payload) {
+  return MediaUploadService_retryDeletes_(MediaUploadService_PLACE_, token, payload);
+}
+
+function MediaUploadService_retryDeletes_(entity, token, payload) {
   return MediaUploadService_executeWrite_(token, function () {
-    var placeId = MediaUploadService_placePayload_(payload);
-    MediaUploadService_requirePlace_(placeId, true);
+    var placeId = MediaUploadService_idPayload_(entity, payload);
+    MediaUploadService_requireEntity_(entity, placeId, true);
     var pendingRows = MediaUploadService_uploadTable_().rows.filter(function (entry) {
-      return entry.values.entity_type === "place" && entry.values.entity_id === placeId &&
+      return entry.values.entity_type === entity.type && entry.values.entity_id === placeId &&
         entry.values.status === "deleted" && entry.values.object_state === "delete_pending";
     });
     var stillPending = 0;
@@ -502,17 +563,18 @@ function adminRetryPlaceUploadDeletes_(token, payload) {
       if (!MediaUploadService_finishFileDelete_(entry.values.upload_id, [entry.values.key_large, entry.values.key_small])) stillPending += 1;
     });
     return { retried: pendingRows.length, still_pending: stillPending };
-  });
+  }, MediaUploadService_messagesFor_(entity));
 }
 
 // ---- task 6c: save order, cover and captions ----
 
 // payload: { place_id, expected_ids, order (a permutation of expected_ids), cover_id (one of order, or null),
 //            captions: { <upload_id in order>: { th, en } } }.
-function MediaUploadService_savePayload_(payload) {
+function MediaUploadService_savePayload_(payload, entity) {
+  var idKey = (entity || MediaUploadService_PLACE_).idKey;
   if (!payload || typeof payload !== "object" || Array.isArray(payload) ||
-      Object.keys(payload).sort().join(",") !== "captions,cover_id,expected_ids,order,place_id" ||
-      typeof payload.place_id !== "string" || !MediaUploadService_PLACE_ID_PATTERN_.test(payload.place_id)) {
+      Object.keys(payload).sort().join(",") !== ["captions", "cover_id", "expected_ids", "order", idKey].sort().join(",") ||
+      typeof payload[idKey] !== "string" || !MediaUploadService_PLACE_ID_PATTERN_.test(payload[idKey])) {
     throw new Error("VALIDATION_ERROR");
   }
   var expectedIds = MediaUploadService_expectedIds_(payload.expected_ids);
@@ -529,18 +591,23 @@ function MediaUploadService_savePayload_(payload) {
     }
     captions[id] = { th: MediaUploadService_caption_(entry.th), en: MediaUploadService_caption_(entry.en) };
   });
-  return { place_id: payload.place_id, expected_ids: expectedIds, order: order, cover_id: payload.cover_id, captions: captions };
+  // place_id holds the item id for every entity (internal field; the payload used entity.idKey).
+  return { place_id: payload[idKey], expected_ids: expectedIds, order: order, cover_id: payload.cover_id, captions: captions };
 }
 
 // adminSavePlaceUploads_: one save for order (D6: live at once), cover (T6) and captions (D13). Allowed with the
 // upload switch off (D11). Only rows that change are written (each verified); one audit row per kind of change.
 function adminSavePlaceUploads_(token, payload) {
+  return MediaUploadService_saveUploads_(MediaUploadService_PLACE_, token, payload);
+}
+
+function MediaUploadService_saveUploads_(entity, token, payload) {
   return MediaUploadService_executeWrite_(token, function (admin) {
-    var input = MediaUploadService_savePayload_(payload);
-    MediaUploadService_requirePlace_(input.place_id, false);
+    var input = MediaUploadService_savePayload_(payload, entity);
+    MediaUploadService_requireEntity_(entity, input.place_id, false);
     var nowIso = new Date().toISOString();
     return MediaUploadService_withLock_(function () {
-      var activeRows = MediaUploadService_sortedActive_(MediaUploadService_uploadTable_(), input.place_id);
+      var activeRows = MediaUploadService_sortedActive_(MediaUploadService_uploadTable_(), input.place_id, entity);
       MediaUploadService_assertExpected_(activeRows, input.expected_ids);
       var byId = {};
       activeRows.forEach(function (entry) { byId[entry.values.upload_id] = entry; });
@@ -570,16 +637,16 @@ function adminSavePlaceUploads_(token, payload) {
       var changed = [], auditStatus = "not_needed";
       var record = function (action, description) {
         changed.push(action);
-        var status = MediaUploadService_audit_(admin, action, input.place_id, description, nowIso);
+        var status = MediaUploadService_audit_(admin, action, input.place_id, description, nowIso, entity);
         auditStatus = auditStatus === "unconfirmed" || status === "unconfirmed" ? "unconfirmed" : "recorded";
       };
       if (reordered) record("MEDIA_REORDER", input.order.join(","));
       if (coverChanged || (oldCover.length > 1)) record("MEDIA_SET_COVER", input.cover_id || "none");
       if (captioned) record("MEDIA_CAPTION", Object.keys(input.captions).join(","));
-      var items = MediaUploadService_sortedActive_(MediaUploadService_uploadTable_(), input.place_id).map(function (entry) { return MediaUploadService_item_(entry.values); });
+      var items = MediaUploadService_sortedActive_(MediaUploadService_uploadTable_(), input.place_id, entity).map(function (entry) { return MediaUploadService_item_(entry.values, entity); });
       return { items: items, changed: changed, audit_status: auditStatus };
     });
-  });
+  }, MediaUploadService_messagesFor_(entity));
 }
 
 // ---- task 8: connection test (T11, criterion 13) ----
