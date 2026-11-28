@@ -157,9 +157,28 @@ test("key allowlist: place photos (800/1600, .webp/.jpg, 32-hex hash) and the he
     `${PLACE}/${HASH32}-1600.png`, `${PLACE}/${HASH32}-1600.jpeg`, `${PLACE}/${HASH32}-900.webp`, `${PLACE}/${HASH32}.webp`,
     `${PLACE}/${HASH32.slice(1)}-800.webp`, `${PLACE}/${HASH32}0-800.webp`, `${PLACE}/${HASH32.toUpperCase()}-800.webp`,
     `uploads/places/BTK-001/${HASH32}-800.webp`, `uploads/places/-btk/${HASH32}-800.webp`, `uploads/places/${"a".repeat(65)}/${HASH32}-800.webp`,
-    `uploads/places/btk-001/x/${HASH32}-800.webp`, `uploads/places/../${HASH32}-800.webp`, `uploads/routes/r-1/${HASH32}-800.webp`,
+    `uploads/places/btk-001/x/${HASH32}-800.webp`, `uploads/places/../${HASH32}-800.webp`,
     `/${KEY_WEBP}`, `${KEY_WEBP}?x=1`, `uploads/phase0-test/${HASH64}.webp`, `uploads/healthcheck/${HASH32}.webp`,
     `uploads/healthcheck/${HASH64}.jpg`, "secret.txt", "", null, undefined, 42
+  ]) {
+    assert.throws(() => context.R2SigV4_assertKey_(key), (error) => error.message === "R2_KEY", String(key));
+  }
+});
+
+// Phase 2a (spec v6.0 D31): route photos use the same shape under uploads/routes/. Before phase 2a this key was in
+// the refused list above; it is the only entry that moved (allowlist addition). Place cases are unchanged.
+test("key allowlist (phase 2a): route photos uploads/routes/<lower-case id>/<32 hex>-(800|1600).(webp|jpg)", () => {
+  const ROUTE = "uploads/routes/route-751cf96727614215a919effd3e80f159";
+  for (const key of [`uploads/routes/r-1/${HASH32}-800.webp`, `${ROUTE}/${HASH32}-1600.webp`, `${ROUTE}/${HASH32}-800.jpg`, `uploads/routes/route-btk-core/${HASH32}-1600.jpg`]) {
+    assert.doesNotThrow(() => context.R2SigV4_assertKey_(key), key);
+  }
+  assert.equal(context.R2SigV4_contentTypeForKey_(`${ROUTE}/${HASH32}-800.jpg`), "image/jpeg");
+  assert.equal(context.R2SigV4_contentTypeForKey_(`${ROUTE}/${HASH32}-1600.webp`), "image/webp");
+  for (const key of [
+    `uploads/route/route-btk-core/${HASH32}-800.webp`, `uploads/routes/ROUTE-BTK-CORE/${HASH32}-800.webp`, `uploads/routes/route_btk/${HASH32}-800.webp`,
+    `uploads/routes/-r/${HASH32}-800.webp`, `uploads/routes/${"a".repeat(65)}/${HASH32}-800.webp`, `uploads/routes/r-1/x/${HASH32}-800.webp`,
+    `uploads/routes/../${HASH32}-800.webp`, `${ROUTE}/${HASH32}-900.webp`, `${ROUTE}/${HASH32}-800.png`, `${ROUTE}/${HASH32}.webp`,
+    `${ROUTE}/${HASH32.toUpperCase()}-800.webp`, `uploads/products/p-1/${HASH32}-800.webp`, `uploads/events/e-1/${HASH32}-800.webp`, `uploads/routes/`
   ]) {
     assert.throws(() => context.R2SigV4_assertKey_(key), (error) => error.message === "R2_KEY", String(key));
   }

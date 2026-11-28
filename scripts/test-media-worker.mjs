@@ -71,10 +71,51 @@ await test("only the exact backend key shape is served; everything else is 404, 
     [`uploads/places/btk-001/${HEX}-900.webp`, {}], [`uploads/places/btk-001/${HEX}-800.png`, {}], [`uploads/places/btk-001/${HEX}-800.jpeg`, {}],
     [`uploads/places/btk-001/${HEX}-800.webp.jpg`, {}], [`uploads/places/BTK-001/${HEX}-800.webp`, {}], [`uploads/places/btk_001/${HEX}-800.webp`, {}],
     [`uploads/places/-btk/${HEX}-800.webp`, {}], [`uploads/places/btk-001/sub/${HEX}-800.webp`, {}], [`uploads/places/../secret/${HEX}-800.webp`, {}],
-    [`uploads/places/%2e%2e/secret/${HEX}-800.webp`, {}], [`uploads/healthcheck/${"a".repeat(64)}.webp`, {}], [`uploads/routes/r1/${HEX}-800.webp`, {}],
+    [`uploads/places/%2e%2e/secret/${HEX}-800.webp`, {}], [`uploads/healthcheck/${"a".repeat(64)}.webp`, {}],
     [`${WEBP}/`, {}], [`${WEBP}?list=1`, {}], [`${WEBP}?`, {}], [`uploads/places/${"a".repeat(65)}/${HEX}-800.webp`, {}]
   ];
   for (const [pathname, init] of refused) {
+    const res = await worker.fetch(req(pathname, init), env);
+    assert.equal(res.status, 404, `${init.method || "GET"} ${pathname}`);
+    assert.equal(res.headers.get("Cache-Control"), "no-store", `${init.method || "GET"} ${pathname}`);
+  }
+  assert.equal(calls.length, before, "no bucket access for refused requests");
+});
+
+// Phase 2a (spec v6.0 D31): route photos, same shape under uploads/routes/. `uploads/routes/r1/...` was in the refused
+// list above before phase 2a; it is the only entry that moved (allowlist addition). Place cases are unchanged.
+const ROUTE_WEBP = `uploads/routes/route-751cf96727614215a919effd3e80f159/${HEX}-1600.webp`;
+const ROUTE_JPG = `uploads/routes/route-btk-core/${HEX}-800.jpg`;
+stored.add(ROUTE_WEBP); stored.add(ROUTE_JPG);
+
+await test("phase 2a: route photos are served like place photos (200, type from the extension, immutable, HEAD, 304)", async () => {
+  for (const [key, type] of [[ROUTE_WEBP, "image/webp"], [ROUTE_JPG, "image/jpeg"]]) {
+    const res = await worker.fetch(req(key), env);
+    assert.equal(res.status, 200, key);
+    assert.equal(res.headers.get("Content-Type"), type);
+    assert.equal(res.headers.get("Cache-Control"), "public, max-age=31536000, immutable");
+    assert.equal(res.headers.get("X-Content-Type-Options"), "nosniff");
+  }
+  const head = await worker.fetch(req(ROUTE_JPG, { method: "HEAD" }), env);
+  assert.equal(head.status, 200);
+  assert.equal(head.body, null);
+  assert.deepEqual(calls.at(-1), ["head", ROUTE_JPG]);
+  const cached = await worker.fetch(req(ROUTE_WEBP, { headers: { "If-None-Match": "\"etag-1\"" } }), env);
+  assert.equal(cached.status, 304);
+  const missing = await worker.fetch(req(`uploads/routes/r1/${HEX}-800.webp`), env);
+  assert.equal(missing.status, 404, "allowlisted route shape, not stored");
+  assert.equal(missing.headers.get("Cache-Control"), "no-store");
+});
+
+await test("phase 2a: route keys outside the exact shape are 404, no-store, never reach the bucket", async () => {
+  const before = calls.length;
+  for (const [pathname, init] of [
+    [ROUTE_WEBP, { method: "PUT", body: "x" }], [ROUTE_WEBP, { method: "DELETE" }], [ROUTE_WEBP, { method: "POST", body: "x" }],
+    ["uploads/routes/", {}], [`uploads/route/route-btk-core/${HEX}-800.jpg`, {}], [`uploads/routes/ROUTE-BTK-CORE/${HEX}-800.jpg`, {}],
+    [`uploads/routes/route_btk/${HEX}-800.jpg`, {}], [`uploads/routes/route-btk-core/${HEX}-900.jpg`, {}], [`uploads/routes/route-btk-core/${HEX}-800.png`, {}],
+    [`uploads/routes/route-btk-core/sub/${HEX}-800.jpg`, {}], [`uploads/routes/../secret/${HEX}-800.jpg`, {}], [`${ROUTE_JPG}?x=1`, {}],
+    [`uploads/products/p-1/${HEX}-800.jpg`, {}], [`uploads/events/e-1/${HEX}-800.jpg`, {}]
+  ]) {
     const res = await worker.fetch(req(pathname, init), env);
     assert.equal(res.status, 404, `${init.method || "GET"} ${pathname}`);
     assert.equal(res.headers.get("Cache-Control"), "no-store", `${init.method || "GET"} ${pathname}`);
