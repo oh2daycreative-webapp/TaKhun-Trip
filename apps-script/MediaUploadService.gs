@@ -649,6 +649,30 @@ function MediaUploadService_saveUploads_(entity, token, payload) {
   }, MediaUploadService_messagesFor_(entity));
 }
 
+// ---- phase 2a: route photos (spec v6.0 D31; same rules as places, route_id in place of place_id) ----
+// Upload and save need a route that is draft, published or hidden (owner Q4: hidden like draft); read, delete and
+// retry work for any existing route row, archived and deleted included (C4). The daily limit is shared with places.
+
+function adminGetRouteUploads_(token, payload) {
+  return MediaUploadService_getUploads_(MediaUploadService_ROUTE_, token, payload);
+}
+
+function adminUploadRouteImage_(token, payload) {
+  return MediaUploadService_uploadImage_(MediaUploadService_ROUTE_, token, payload);
+}
+
+function adminSaveRouteUploads_(token, payload) {
+  return MediaUploadService_saveUploads_(MediaUploadService_ROUTE_, token, payload);
+}
+
+function adminDeleteRouteUpload_(token, payload) {
+  return MediaUploadService_deleteUpload_(MediaUploadService_ROUTE_, token, payload);
+}
+
+function adminRetryRouteUploadDeletes_(token, payload) {
+  return MediaUploadService_retryDeletes_(MediaUploadService_ROUTE_, token, payload);
+}
+
 // ---- task 8: connection test (T11, criterion 13) ----
 
 var MediaUploadService_PROBE_WEBP_B64_ = "UklGRhoAAABXRUJQVlA4TA0AAAAvAAAAEAcQERGIiP4HAA=="; // 1x1 lossless WebP (phase 0)

@@ -114,6 +114,11 @@ function routeRequest_(method, event) {
         if (action === "adminRetryPlaceUploadDeletes") return createJsonResponse_(adminRetryPlaceUploadDeletes_(body.token, body.payload));
         if (action === "adminSavePlaceUploads") return createJsonResponse_(adminSavePlaceUploads_(body.token, body.payload));
         if (action === "adminTestMediaStorage") return createJsonResponse_(adminTestMediaStorage_(body.token, body.payload));
+        if (action === "adminUploadRouteImage") return createJsonResponse_(adminUploadRouteImage_(body.token, body.payload));
+        if (action === "adminGetRouteUploads") return createJsonResponse_(adminGetRouteUploads_(body.token, body.payload));
+        if (action === "adminDeleteRouteUpload") return createJsonResponse_(adminDeleteRouteUpload_(body.token, body.payload));
+        if (action === "adminRetryRouteUploadDeletes") return createJsonResponse_(adminRetryRouteUploadDeletes_(body.token, body.payload));
+        if (action === "adminSaveRouteUploads") return createJsonResponse_(adminSaveRouteUploads_(body.token, body.payload));
       }
     }
 
