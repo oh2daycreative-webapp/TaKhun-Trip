@@ -46,7 +46,7 @@ const apiResponse = sources.find(({ name }) => name === "ApiResponse.gs").source
 const publicGetActions = [
   "getCategories", "getEventDetail", "getEvents", "getGallery", "getHomeData", "getMapPlaces",
   "getPlaceDetail", "getPlaceUploads", "getPlaces", "getProductDetail", "getProducts", "getReviews", "getRouteDetail",
-  "getRoutes", "getSettings", "getTripTemplates", "searchAll"
+  "getRouteUploads", "getRoutes", "getSettings", "getTripTemplates", "searchAll"
 ];
 const safeServerError = {
   ok: false,

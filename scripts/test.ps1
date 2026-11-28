@@ -321,6 +321,8 @@ if ($LASTEXITCODE -ne 0) { throw "Media upload service verification failed." }
 if ($LASTEXITCODE -ne 0) { throw "Media upload public read verification failed." }
 & node (Join-Path $PSScriptRoot "test-media-upload-route-service.js")
 if ($LASTEXITCODE -ne 0) { throw "Route photo admin actions verification failed." }
+& node (Join-Path $PSScriptRoot "test-media-upload-route-public.js")
+if ($LASTEXITCODE -ne 0) { throw "Route photo public read verification failed." }
 & node (Join-Path $PSScriptRoot "test-media-upload-golden.js")
 if ($LASTEXITCODE -ne 0) { throw "Place upload golden (byte-identical) verification failed." }
 & node (Join-Path $PSScriptRoot "test-routes.js")

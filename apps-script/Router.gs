@@ -20,6 +20,8 @@ function routeRequest_(method, event) {
           return createJsonResponse_(getMapPlaces_(parameters));
         case "getPlaceUploads":
           return createJsonResponse_(getPlaceUploads_(parameters));
+        case "getRouteUploads":
+          return createJsonResponse_(getRouteUploads_(parameters));
         case "getRoutes":
           return createJsonResponse_(getRoutes_(parameters));
         case "getRouteDetail":
