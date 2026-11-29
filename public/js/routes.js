@@ -235,6 +235,33 @@
     if (global.TakhunMedia?.renderImage) global.TakhunMedia.renderImage(mount, { mediaId: global.TakhunMedia.mediaIdFor("route", route.route_id), type: "route", role: "card", className: "route-detail-page__image", fallbackAlt: format("route_detail.image_alt", { name }), loading: "eager", fetchPriority: "high", sizes: "100vw", lang: global.TakhunI18n?.getCurrentLang?.(), fallbackFactory: () => { const panel = make("div", "route-detail-page__image-fallback", t("route_detail.image_fallback")); panel.setAttribute("role", "img"); panel.setAttribute("aria-label", format("route_detail.image_alt", { name })); return panel; } });
     else fallback();
   }
+  // Uploaded route photos (phase 2a task 9, D32 Q2): a simple grid after the overview, in sort order, without the cover,
+  // captions as alt text, no lightbox. A photo that fails is removed; no photos (or no upload layer) = the block stays
+  // hidden and empty, exactly as without uploads.
+  function renderRouteGallery(route, lang, name) {
+    const mount = global.document.querySelector("[data-route-gallery]");
+    if (!mount) return;
+    const generation = Number(mount._takhunGalleryGeneration || 0) + 1;
+    mount._takhunGalleryGeneration = generation;
+    mount.hidden = true; mount.replaceChildren();
+    if (!global.TakhunMedia?.uploadedRouteGallery || !global.TakhunMedia?.renderUploadedImage) return;
+    global.TakhunMedia.uploadedRouteGallery(route.route_id).then((photos) => {
+      if (mount._takhunGalleryGeneration !== generation || !photos.length) return;
+      const grid = make("div", "route-gallery-grid");
+      for (const photo of photos) {
+        const item = make("figure", "route-gallery__item");
+        const media = make("span", "route-gallery__media");
+        item.append(media);
+        const drop = () => { item.remove(); if (!grid.children.length) { mount.hidden = true; mount.replaceChildren(); } };
+        if (!global.TakhunMedia.renderUploadedImage(media, photo, { className: "route-gallery__image", loading: "lazy", sizes: "(min-width: 768px) 33vw, 100vw", lang, fallbackAlt: format("route_detail.gallery_image_alt", { name }), onError: drop })) continue;
+        grid.append(item);
+      }
+      if (!grid.children.length) return;
+      const title = make("h2", "", t("route_detail.gallery")); title.id = "route-gallery-title";
+      mount.append(title, grid);
+      mount.hidden = false;
+    });
+  }
   function renderRouteDetail(route) {
     const lang = global.TakhunI18n?.getCurrentLang?.() || "th";
     const name = localized(route, "name", lang);
@@ -247,6 +274,7 @@
     const styles = renderStyles(route, "route-detail-page__styles");
     summary.replaceChildren(title); if (meta.children.length) summary.append(meta); if (styles.children.length) summary.append(styles);
     global.document.querySelector("[data-route-detail-description]").textContent = localized(route, "description", lang) || localized(route, "short_description", lang);
+    renderRouteGallery(route, lang, name);
     global.document.querySelector("[data-route-map-link]").href = mapUrl(route.route_id);
     global.document.querySelector("[data-route-trip-link]").href = tripPlannerUrl(route.route_id);
     global.document.querySelector("[data-route-detail-demo-notice]").hidden = !isMockMode();
@@ -296,6 +324,7 @@
       setPageState(mounts, "loading");
       try {
         const lang = global.TakhunI18n?.getCurrentLang?.() || "th";
+        global.TakhunMedia?.useRouteUploads?.(id); // one uploads call for this page: this route's cover + photos
         route = await loadRouteDetail(id, lang);
         const state = resolveDetailState({ id, route });
         if (state !== "ready") { setPageState(mounts, state); return; }
