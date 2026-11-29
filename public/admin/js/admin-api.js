@@ -555,7 +555,7 @@
       error[domain.id] = result.error[domain.id];
       throw error;
     }
-    if (UPLOAD_ACTIONS.includes(body.action)) throw uploadError(result);
+    if (UPLOAD_ACTIONS.includes(body.action)) throw uploadError(result, body.action);
     if (!exactKeys(result, ["ok", "error"]) || !exactKeys(result.error, ["code", "message"]) ||
         typeof result.error.code !== "string" || !result.error.code || typeof result.error.message !== "string") {
       throw safeError("MALFORMED_RESPONSE");
@@ -570,7 +570,7 @@
 
   // Unknown actions receive the longest budget so a new write can never inherit the short read timeout.
   function requestTimeoutMs(action) {
-    if (action === "adminUploadPlaceImage") return UPLOAD_TIMEOUT_MS;
+    if (action === "adminUploadPlaceImage" || action === "adminUploadRouteImage") return UPLOAD_TIMEOUT_MS;
     if (SESSION_ACTIONS.includes(action)) return SESSION_TIMEOUT_MS;
     if (typeof action === "string" && (action.startsWith("adminGet") || action === "adminInspectPlaceDependencies")) return READ_TIMEOUT_MS;
     return MUTATION_TIMEOUT_MS;
@@ -1077,8 +1077,18 @@
 
   // ---- place photo uploads (task 11; server: MediaUploadService.gs) ----
 
-  const UPLOAD_ACTIONS = Object.freeze(["adminGetPlaceUploads", "adminUploadPlaceImage", "adminDeletePlaceUpload", "adminRetryPlaceUploadDeletes", "adminSavePlaceUploads", "adminTestMediaStorage"]);
-  const UPLOAD_ERROR_CODES = Object.freeze(["VALIDATION_ERROR", "UNAUTHORIZED", "FORBIDDEN", "NOT_FOUND", "CONFLICT", "UPLOAD_DISABLED", "LIMIT_PLACE", "LIMIT_DAILY", "STORAGE_ERROR", "BUSY", "OUTCOME_UNKNOWN", "SERVER_ERROR", "IMAGE_REJECTED"]);
+  // Route photo uploads (phase 2a task 6; server: the route actions in MediaUploadService.gs) share every rule; only
+  // the id field, the key folder, the per-item limit name and the per-item limit error differ (entity descriptors).
+  const PLACE_UPLOADS = Object.freeze({ idKey: "place_id", folder: "places", limitKey: "per_place", limitCode: "LIMIT_PLACE", validId: (value) => validPlaceId(value) });
+  const ROUTE_UPLOADS = Object.freeze({ idKey: "route_id", folder: "routes", limitKey: "per_route", limitCode: "LIMIT_ROUTE", validId: (value) => validContentId(value) });
+  const UPLOAD_ACTION_KINDS = Object.freeze({
+    adminGetPlaceUploads: ["list", PLACE_UPLOADS], adminUploadPlaceImage: ["upload", PLACE_UPLOADS], adminDeletePlaceUpload: ["delete", PLACE_UPLOADS],
+    adminRetryPlaceUploadDeletes: ["pending", PLACE_UPLOADS], adminSavePlaceUploads: ["save", PLACE_UPLOADS], adminTestMediaStorage: ["probe", null],
+    adminGetRouteUploads: ["list", ROUTE_UPLOADS], adminUploadRouteImage: ["upload", ROUTE_UPLOADS], adminDeleteRouteUpload: ["delete", ROUTE_UPLOADS],
+    adminRetryRouteUploadDeletes: ["pending", ROUTE_UPLOADS], adminSaveRouteUploads: ["save", ROUTE_UPLOADS]
+  });
+  const UPLOAD_ACTIONS = Object.freeze(Object.keys(UPLOAD_ACTION_KINDS));
+  const UPLOAD_ERROR_CODES = Object.freeze(["VALIDATION_ERROR", "UNAUTHORIZED", "FORBIDDEN", "NOT_FOUND", "CONFLICT", "UPLOAD_DISABLED", "LIMIT_DAILY", "STORAGE_ERROR", "BUSY", "OUTCOME_UNKNOWN", "SERVER_ERROR", "IMAGE_REJECTED"]);
   const IMAGE_REASONS = Object.freeze(["format", "exif", "width", "aspect", "size", "mismatch"]);
   const UPLOAD_ID_PATTERN = /^UPL-[A-Za-z0-9-]{1,64}$/;
   const BASE64_PATTERN = /^[A-Za-z0-9+/]+={0,2}$/;
@@ -1087,14 +1097,15 @@
   const PROBE_STEPS = Object.freeze(["PUT", "EXISTS", "DELETE", "GONE"]);
   const MAX_PLACE_UPLOADS = 20;
 
-  function uploadError(result) {
+  function uploadError(result, action) {
     const error = result && result.error;
     const reasonAllowed = error && error.code === "IMAGE_REJECTED";
     if (!exactKeys(result, ["ok", "error"]) || !(exactKeys(error, ["code", "message"]) || reasonAllowed && exactKeys(error, ["code", "message", "reason"])) ||
         typeof error.code !== "string" || typeof error.message !== "string") return safeError("MALFORMED_RESPONSE");
     if (error.code === "UNKNOWN_ACTION") return safeError("REDIRECT_BOUNCE");
     if (reasonAllowed && !IMAGE_REASONS.includes(error.reason)) return safeError("MALFORMED_RESPONSE");
-    const failure = safeError(UPLOAD_ERROR_CODES.includes(error.code) ? error.code : "SERVER_ERROR");
+    const entity = UPLOAD_ACTION_KINDS[action] && UPLOAD_ACTION_KINDS[action][1] || PLACE_UPLOADS;
+    const failure = safeError(UPLOAD_ERROR_CODES.includes(error.code) || error.code === entity.limitCode ? error.code : "SERVER_ERROR");
     if (reasonAllowed) failure.reason = error.reason;
     return failure;
   }
@@ -1103,13 +1114,13 @@
   const positiveInteger = (value) => Number.isSafeInteger(value) && value > 0;
   const caption = (value) => typeof value === "string" && validUnicodeLength(value, 0, 200);
 
-  // Keys must be this place's: uploads/places/<lower-case place id>/<32 hex>-1600|800.<webp|jpg>, same stem.
-  function safeUploadItem(value, placeId) {
-    const keys = ["upload_id", "place_id", "sort_order", "is_cover", "format", "key_large", "key_small", "width_large", "height_large", "width_small", "height_small", "caption_th", "caption_en", "created_at"];
-    if (!exactKeys(value, keys) || typeof value.upload_id !== "string" || !UPLOAD_ID_PATTERN.test(value.upload_id) || value.place_id !== placeId) return null;
+  // Keys must be this item's: uploads/<places|routes>/<lower-case id>/<32 hex>-1600|800.<webp|jpg>, same stem.
+  function safeUploadItem(value, ownerId, entity) {
+    const keys = ["upload_id", entity.idKey, "sort_order", "is_cover", "format", "key_large", "key_small", "width_large", "height_large", "width_small", "height_small", "caption_th", "caption_en", "created_at"];
+    if (typeof ownerId !== "string" || !exactKeys(value, keys) || typeof value.upload_id !== "string" || !UPLOAD_ID_PATTERN.test(value.upload_id) || value[entity.idKey] !== ownerId) return null;
     if (!nonNegativeInteger(value.sort_order) || typeof value.is_cover !== "boolean" || (value.format !== "webp" && value.format !== "jpeg")) return null;
     const extension = value.format === "jpeg" ? "jpg" : "webp";
-    const prefix = "uploads/places/" + placeId.toLowerCase() + "/";
+    const prefix = "uploads/" + entity.folder + "/" + ownerId.toLowerCase() + "/";
     const large = new RegExp("^" + prefix.replace(/[.*+?^${}()|[\]\\]/g, "\\$&") + "([a-f0-9]{32})-1600\\." + extension + "$").exec(String(value.key_large));
     if (!large || value.key_small !== prefix + large[1] + "-800." + extension) return null;
     if (![value.width_large, value.height_large, value.width_small, value.height_small].every(positiveInteger)) return null;
@@ -1117,46 +1128,47 @@
     return Object.freeze(Object.assign({}, value));
   }
 
-  function safeUploadItems(items, placeId) {
+  function safeUploadItems(items, ownerId, entity) {
     if (!Array.isArray(items) || items.length > MAX_PLACE_UPLOADS) return null;
-    const safe = items.map((entry) => safeUploadItem(entry, placeId));
+    const safe = items.map((entry) => safeUploadItem(entry, ownerId, entity));
     const ids = safe.map((entry) => entry && entry.upload_id);
     return safe.every(Boolean) && new Set(ids).size === ids.length ? safe : null;
   }
 
   function safeUploadResponse(action, data, payload) {
-    const placeId = payload && payload.place_id;
-    if (action === "adminGetPlaceUploads") {
+    const [kind, entity] = UPLOAD_ACTION_KINDS[action] || [];
+    const ownerId = entity && payload && payload[entity.idKey];
+    if (kind === "list") {
       if (!exactKeys(data, ["enabled", "can_write", "limits", "items", "delete_pending"]) || typeof data.enabled !== "boolean" || typeof data.can_write !== "boolean") return null;
       const limits = data.limits;
-      if (!exactKeys(limits, ["per_place", "daily_left", "max_bytes_large", "max_bytes_small"]) || !positiveInteger(limits.per_place) || !nonNegativeInteger(limits.daily_left) ||
+      if (!exactKeys(limits, [entity.limitKey, "daily_left", "max_bytes_large", "max_bytes_small"]) || !positiveInteger(limits[entity.limitKey]) || !nonNegativeInteger(limits.daily_left) ||
           !positiveInteger(limits.max_bytes_large) || !positiveInteger(limits.max_bytes_small) || !nonNegativeInteger(data.delete_pending)) return null;
-      const items = safeUploadItems(data.items, placeId);
+      const items = safeUploadItems(data.items, ownerId, entity);
       return items && { enabled: data.enabled, can_write: data.can_write, limits: Object.assign({}, limits), items, delete_pending: data.delete_pending };
     }
-    if (action === "adminUploadPlaceImage") {
+    if (kind === "upload") {
       const duplicate = data && data.duplicate === true;
       const keys = duplicate ? ["item", "duplicate", "audit_status"] : ["item", "duplicate", "audit_status", "files_verified"];
       if (!exactKeys(data, keys) || typeof data.duplicate !== "boolean") return null;
       if (duplicate ? data.audit_status !== "not_needed" : !AUDIT_STATUSES.includes(data.audit_status) || typeof data.files_verified !== "boolean") return null;
-      const item = safeUploadItem(data.item, placeId);
+      const item = safeUploadItem(data.item, ownerId, entity);
       return item && Object.assign({ item, duplicate: data.duplicate, audit_status: data.audit_status }, duplicate ? {} : { files_verified: data.files_verified });
     }
-    if (action === "adminDeletePlaceUpload") {
+    if (kind === "delete") {
       return exactKeys(data, ["deleted", "file_deleted", "audit_status"]) && data.deleted === true && typeof data.file_deleted === "boolean" && AUDIT_STATUSES.includes(data.audit_status)
         ? { deleted: true, file_deleted: data.file_deleted, audit_status: data.audit_status } : null;
     }
-    if (action === "adminRetryPlaceUploadDeletes") {
+    if (kind === "pending") {
       return exactKeys(data, ["retried", "still_pending"]) && nonNegativeInteger(data.retried) && nonNegativeInteger(data.still_pending) && data.still_pending <= data.retried
         ? { retried: data.retried, still_pending: data.still_pending } : null;
     }
-    if (action === "adminSavePlaceUploads") {
+    if (kind === "save") {
       if (!exactKeys(data, ["items", "changed", "audit_status"]) || !Array.isArray(data.changed) || !data.changed.every((entry) => SAVE_CHANGES.includes(entry))) return null;
       if (data.changed.length ? !AUDIT_STATUSES.includes(data.audit_status) : data.audit_status !== "not_needed") return null;
-      const items = safeUploadItems(data.items, placeId);
+      const items = safeUploadItems(data.items, ownerId, entity);
       return items && { items, changed: data.changed.slice(), audit_status: data.audit_status };
     }
-    if (action === "adminTestMediaStorage") {
+    if (kind === "probe") {
       // events (task 15, 5 Nov): the last storage events, newest first; optional so an older backend still works.
       const hasEvents = exactKeys(data, ["ok", "steps", "events"]);
       if (!hasEvents && !exactKeys(data, ["ok", "steps"]) || typeof data.ok !== "boolean" || !Array.isArray(data.steps) || data.steps.length > PROBE_STEPS.length) return null;
@@ -1186,49 +1198,60 @@
     return value.slice();
   }
 
-  function placeOnly(payload) {
-    const source = requestObject(payload, ["place_id"], ["place_id"], false);
-    if (!validPlaceId(source.place_id)) validationError();
-    return { place_id: source.place_id };
+  function ownerOnly(payload, entity) {
+    const source = requestObject(payload, [entity.idKey], [entity.idKey], false);
+    if (!entity.validId(source[entity.idKey])) validationError();
+    return { [entity.idKey]: source[entity.idKey] };
   }
 
-  function getPlaceUploads(token, payload) { return placeRequest("adminGetPlaceUploads", token, placeOnly(payload)); }
-
-  function uploadPlaceImage(token, payload) {
-    const source = requestObject(payload, ["place_id", "format", "large_b64", "small_b64", "caption_th", "caption_en"], ["place_id", "format", "large_b64", "small_b64"], false);
-    if (!validPlaceId(source.place_id) || (source.format !== "webp" && source.format !== "jpeg")) validationError();
+  function uploadImageRequest(payload, entity) {
+    const id = entity.idKey;
+    const source = requestObject(payload, [id, "format", "large_b64", "small_b64", "caption_th", "caption_en"], [id, "format", "large_b64", "small_b64"], false);
+    if (!entity.validId(source[id]) || (source.format !== "webp" && source.format !== "jpeg")) validationError();
     for (const key of ["large_b64", "small_b64"]) if (typeof source[key] !== "string" || source[key].length % 4 !== 0 || !BASE64_PATTERN.test(source[key])) validationError();
     for (const key of ["caption_th", "caption_en"]) if (source[key] !== undefined && !caption(source[key])) validationError();
-    const request = { place_id: source.place_id, format: source.format, large_b64: source.large_b64, small_b64: source.small_b64 };
+    const request = { [id]: source[id], format: source.format, large_b64: source.large_b64, small_b64: source.small_b64 };
     if (source.caption_th !== undefined) request.caption_th = source.caption_th;
     if (source.caption_en !== undefined) request.caption_en = source.caption_en;
-    return placeRequest("adminUploadPlaceImage", token, request);
+    return request;
   }
 
-  function deletePlaceUpload(token, payload) {
-    const source = requestObject(payload, ["place_id", "upload_id", "expected_ids"], ["place_id", "upload_id", "expected_ids"], false);
-    if (!validPlaceId(source.place_id) || typeof source.upload_id !== "string" || !UPLOAD_ID_PATTERN.test(source.upload_id)) validationError();
-    return placeRequest("adminDeletePlaceUpload", token, { place_id: source.place_id, upload_id: source.upload_id, expected_ids: uploadIdList(source.expected_ids) });
+  function deleteUploadRequest(payload, entity) {
+    const id = entity.idKey;
+    const source = requestObject(payload, [id, "upload_id", "expected_ids"], [id, "upload_id", "expected_ids"], false);
+    if (!entity.validId(source[id]) || typeof source.upload_id !== "string" || !UPLOAD_ID_PATTERN.test(source.upload_id)) validationError();
+    return { [id]: source[id], upload_id: source.upload_id, expected_ids: uploadIdList(source.expected_ids) };
   }
 
-  function retryPlaceUploadDeletes(token, payload) { return placeRequest("adminRetryPlaceUploadDeletes", token, placeOnly(payload)); }
-
-  function savePlaceUploads(token, payload) {
-    const source = requestObject(payload, ["place_id", "expected_ids", "order", "cover_id", "captions"], ["place_id", "expected_ids", "order", "cover_id", "captions"], false);
-    if (!validPlaceId(source.place_id)) validationError();
+  function saveUploadsRequest(payload, entity) {
+    const id = entity.idKey;
+    const source = requestObject(payload, [id, "expected_ids", "order", "cover_id", "captions"], [id, "expected_ids", "order", "cover_id", "captions"], false);
+    if (!entity.validId(source[id])) validationError();
     const expected = uploadIdList(source.expected_ids), order = uploadIdList(source.order);
-    if (order.length !== expected.length || !order.every((id) => expected.includes(id))) validationError();
+    if (order.length !== expected.length || !order.every((entry) => expected.includes(entry))) validationError();
     if (source.cover_id !== null && !order.includes(source.cover_id)) validationError();
     const captions = source.captions;
     if (!captions || Array.isArray(captions) || typeof captions !== "object") validationError();
     const safeCaptions = {};
-    for (const id of Object.keys(captions)) {
-      const entry = captions[id];
-      if (!order.includes(id) || !exactKeys(entry, ["th", "en"]) || !caption(entry.th) || !caption(entry.en)) validationError();
-      safeCaptions[id] = { th: entry.th, en: entry.en };
+    for (const uploadId of Object.keys(captions)) {
+      const entry = captions[uploadId];
+      if (!order.includes(uploadId) || !exactKeys(entry, ["th", "en"]) || !caption(entry.th) || !caption(entry.en)) validationError();
+      safeCaptions[uploadId] = { th: entry.th, en: entry.en };
     }
-    return placeRequest("adminSavePlaceUploads", token, { place_id: source.place_id, expected_ids: expected, order, cover_id: source.cover_id, captions: safeCaptions });
+    return { [id]: source[id], expected_ids: expected, order, cover_id: source.cover_id, captions: safeCaptions };
   }
+
+  function getPlaceUploads(token, payload) { return placeRequest("adminGetPlaceUploads", token, ownerOnly(payload, PLACE_UPLOADS)); }
+  function uploadPlaceImage(token, payload) { return placeRequest("adminUploadPlaceImage", token, uploadImageRequest(payload, PLACE_UPLOADS)); }
+  function deletePlaceUpload(token, payload) { return placeRequest("adminDeletePlaceUpload", token, deleteUploadRequest(payload, PLACE_UPLOADS)); }
+  function retryPlaceUploadDeletes(token, payload) { return placeRequest("adminRetryPlaceUploadDeletes", token, ownerOnly(payload, PLACE_UPLOADS)); }
+  function savePlaceUploads(token, payload) { return placeRequest("adminSavePlaceUploads", token, saveUploadsRequest(payload, PLACE_UPLOADS)); }
+
+  function getRouteUploads(token, payload) { return placeRequest("adminGetRouteUploads", token, ownerOnly(payload, ROUTE_UPLOADS)); }
+  function uploadRouteImage(token, payload) { return placeRequest("adminUploadRouteImage", token, uploadImageRequest(payload, ROUTE_UPLOADS)); }
+  function deleteRouteUpload(token, payload) { return placeRequest("adminDeleteRouteUpload", token, deleteUploadRequest(payload, ROUTE_UPLOADS)); }
+  function retryRouteUploadDeletes(token, payload) { return placeRequest("adminRetryRouteUploadDeletes", token, ownerOnly(payload, ROUTE_UPLOADS)); }
+  function saveRouteUploads(token, payload) { return placeRequest("adminSaveRouteUploads", token, saveUploadsRequest(payload, ROUTE_UPLOADS)); }
 
   function testMediaStorage(token) { return placeRequest("adminTestMediaStorage", token, {}); }
 
@@ -1241,6 +1264,7 @@
     getGallery, getGalleryDetail, getGalleryMediaOptions, createGalleryItem, updateGalleryItem, deleteGalleryItem,
     getReviews, getReviewDetail, approveReview, hideReview, replyReview, clearReviewReply, deleteReview,
     getSettings, updateSettings,
-    getPlaceUploads, uploadPlaceImage, deletePlaceUpload, retryPlaceUploadDeletes, savePlaceUploads, testMediaStorage
+    getPlaceUploads, uploadPlaceImage, deletePlaceUpload, retryPlaceUploadDeletes, savePlaceUploads, testMediaStorage,
+    getRouteUploads, uploadRouteImage, deleteRouteUpload, retryRouteUploadDeletes, saveRouteUploads
   });
 })(window);
