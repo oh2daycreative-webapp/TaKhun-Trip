@@ -1,9 +1,12 @@
 "use strict";
 
-// Admin place edit page: uploaded photos (spec v5.2, task 11). Separate from the draft form: uploads, order, cover,
-// captions and deletes are live at once (D6, D20). Shown only to super_admin/editor (server can_write). One action at a
-// time; photos upload one by one with a status each. An unsure result ("ไม่แน่ใจผล") reloads the list and is never
-// sent again automatically. Upload is hidden when the switch is off (D11) or the place is archived; delete stays.
+// Admin uploaded photos (spec v5.2, task 11; routes: spec v6.0 D31, phase 2a task 7). One component for places
+// (TakhunAdminPlaceUploads) and routes (TakhunAdminRouteUploads); a small adapter holds what differs (id field, API
+// methods, wording, key folder). Separate from the draft form: uploads, order, cover, captions and deletes are live at
+// once (D6, D20). Shown only to super_admin/editor (server can_write). One action at a time; photos upload one by one
+// with a status each. An unsure result ("ไม่แน่ใจผล") reloads the list and is never sent again automatically; if the
+// reloaded list does not show the result yet, it is checked again after 5 s and 20 s (F-32). Upload is hidden when the
+// switch is off (D11) or the place/route is closed; delete stays.
 (function createAdminPlaceUploads(global) {
   const IMAGE_REASON_MESSAGES = Object.freeze({
     format: "ไฟล์ต้องเป็นรูป WebP หรือ JPEG",
@@ -36,7 +39,30 @@
     failed: "ไม่สำเร็จ", uncertain: "ไม่แน่ใจผล", skipped: "ยังไม่ได้ส่ง"
   });
   const ACCEPT = "image/jpeg,image/png,image/webp,image/heic,image/heif";
-  const KEY_PATTERN = /^uploads\/places\/[a-z0-9][a-z0-9-]{0,63}\/[a-f0-9]{32}-(?:800|1600)\.(?:webp|jpg)$/;
+  // F-32: after an unsure result whose effect the reloaded list does not show yet, check again 5 s and 20 s later.
+  const RECHECK_DELAYS = Object.freeze([5000, 15000]);
+  const RECHECK_WAIT = "กำลังตรวจผลอีกครั้ง กรุณารอสักครู่";
+  const RECHECK_GIVE_UP = "ยังไม่เห็นผล · รอประมาณ 1 นาทีแล้วกด 'โหลดรายการล่าสุด' ก่อนลองอีกครั้ง";
+  const RECHECK_DONE = Object.freeze({ delete: "ตรวจแล้ว: ลบรูปสำเร็จ", upload: "ตรวจแล้ว: อัปโหลดรูปสำเร็จ", save: "ตรวจแล้ว: บันทึกลำดับ รูปปก และคำบรรยายสำเร็จ" });
+  const { LIMIT_PLACE: _placeLimit, ...SHARED_ERROR_MESSAGES } = ERROR_MESSAGES;
+  const ROUTE_ERROR_MESSAGES = Object.freeze(Object.assign({}, SHARED_ERROR_MESSAGES, {
+    LIMIT_ROUTE: "เส้นทางนี้มีรูปครบ 20 รูปแล้ว ลบรูปเดิมก่อนจึงจะเพิ่มได้",
+    NOT_FOUND: "ไม่พบเส้นทางหรือรูปนี้ กรุณาโหลดรายการใหม่",
+    FORBIDDEN: "คุณไม่มีสิทธิ์จัดการรูปของเส้นทางนี้"
+  }));
+  // What differs between places and routes. Everything else is one implementation.
+  const PLACE_KIND = Object.freeze({
+    option: "placeId", idKey: "place_id", limitKey: "per_place", log: "[place uploads]", messages: ERROR_MESSAGES,
+    list: "getPlaceUploads", upload: "uploadPlaceImage", remove: "deletePlaceUpload", retry: "retryPlaceUploadDeletes", save: "savePlaceUploads",
+    keyPattern: /^uploads\/places\/[a-z0-9][a-z0-9-]{0,63}\/[a-f0-9]{32}-(?:800|1600)\.(?:webp|jpg)$/,
+    closedNotice: "สถานที่นี้เก็บถาวรแล้ว อัปโหลดและแก้ลำดับไม่ได้ แต่ลบรูปได้", roomFull: "เกินจำนวนสูงสุด 20 รูปต่อสถานที่"
+  });
+  const ROUTE_KIND = Object.freeze({
+    option: "routeId", idKey: "route_id", limitKey: "per_route", log: "[route uploads]", messages: ROUTE_ERROR_MESSAGES,
+    list: "getRouteUploads", upload: "uploadRouteImage", remove: "deleteRouteUpload", retry: "retryRouteUploadDeletes", save: "saveRouteUploads",
+    keyPattern: /^uploads\/routes\/[a-z0-9][a-z0-9-]{0,63}\/[a-f0-9]{32}-(?:800|1600)\.(?:webp|jpg)$/,
+    closedNotice: "เส้นทางนี้เก็บถาวรหรือถูกลบแล้ว อัปโหลดและแก้ลำดับไม่ได้ แต่ลบรูปได้", roomFull: "เกินจำนวนสูงสุด 20 รูปต่อเส้นทาง"
+  });
 
   function make(tag, className, text) {
     const node = global.document.createElement(tag);
@@ -59,15 +85,15 @@
     } catch (_error) { return ""; }
   }
 
-  const errorMessage = (error) => error && error.code === "IMAGE_REJECTED"
+  const errorMessage = (error, messages) => error && error.code === "IMAGE_REJECTED"
     ? IMAGE_REASON_MESSAGES[error.reason] || IMAGE_REASON_MESSAGES.format
-    : ERROR_MESSAGES[error && error.code] || DEFAULT_ERROR;
+    : (messages || ERROR_MESSAGES)[error && error.code] || DEFAULT_ERROR;
   const isUncertain = (error) => Boolean(error && UNCERTAIN.includes(error.code));
   const captionLength = (text) => Array.from(String(text)).length;
   // D24 condition 2 (spec v5.3): on a phone, a failed round also says to use a computer. Not for refusals a computer
   // would not change (file rules, limits, switch off, rights, conflict).
   const PHONE_HINT = "ถ้าอัปโหลดจากมือถือไม่ได้ ให้ใช้คอมพิวเตอร์";
-  const NOT_DEVICE_CODES = Object.freeze(["FILE_TYPE", "FILE_SIZE", "WIDTH", "ASPECT", "ROOM", "LIMIT_PLACE", "LIMIT_DAILY", "UPLOAD_DISABLED", "FORBIDDEN", "UNAUTHORIZED", "CONFLICT"]);
+  const NOT_DEVICE_CODES = Object.freeze(["FILE_TYPE", "FILE_SIZE", "WIDTH", "ASPECT", "ROOM", "LIMIT_PLACE", "LIMIT_ROUTE", "LIMIT_DAILY", "UPLOAD_DISABLED", "FORBIDDEN", "UNAUTHORIZED", "CONFLICT"]);
   function isPhone() {
     const nav = global.navigator || {};
     if (nav.userAgentData && typeof nav.userAgentData.mobile === "boolean" && nav.userAgentData.mobile) return true;
@@ -76,25 +102,37 @@
   }
   // Every caught error is logged with its code only (never the token or file contents), so a failure is visible in
   // the browser console (task 11 live bug: a valid response was shown as an error with nothing in the console).
-  function logError(step, error) {
+  function logErrorFor(step, error, prefix) {
     const code = error && typeof error.code === "string" ? error.code : error && error.name ? error.name : "ERROR";
     const reason = error && typeof error.reason === "string" ? " (" + error.reason + ")" : "";
-    if (global.console && typeof global.console.warn === "function") global.console.warn("[place uploads] " + step + ": " + code + reason);
+    if (global.console && typeof global.console.warn === "function") global.console.warn((prefix || "[place uploads]") + " " + step + ": " + code + reason);
   }
 
-  function init(options) {
+  function init(options) { return mount(options, PLACE_KIND); }
+  function initRoute(options) { return mount(options, ROUTE_KIND); }
+
+  function mount(options, kind) {
     const root = options.root;
     const api = options.api;
     const resize = options.resize;
     const token = options.token;
-    const placeId = options.placeId;
+    const ownerId = options[kind.option];
+    const MESSAGES = kind.messages;
+    const owner = (extra) => Object.assign({ [kind.idKey]: ownerId }, extra || {});
+    const failText = (error) => errorMessage(error, MESSAGES);
+    const logError = (step, error) => logErrorFor(step, error, kind.log);
     const confirmFn = options.confirm || ((text) => global.confirm(text));
     const mediaOrigin = safeOrigin(options.mediaOrigin);
+    // F-32 checks are scheduled through this (tests inject a manual scheduler); returns a cancel function.
+    const schedule = typeof options.schedule === "function" ? options.schedule
+      : (fn, ms) => { const id = global.setTimeout(fn, ms); return () => global.clearTimeout(id); };
     const state = {
       archived: options.archived === true, loaded: false, enabled: false, canWrite: false, limits: null,
       items: [], order: [], cover: null, captions: {}, deletePending: 0,
-      busy: false, loading: false, conflict: false, queue: [], warnings: [], previews: {}, readError: false
+      busy: false, loading: false, conflict: false, queue: [], warnings: [], previews: {}, readError: false,
+      checking: false, destroyed: false
     };
+    let cancelCheck = null;
 
     // ---- DOM ----
     root.replaceChildren();
@@ -126,6 +164,11 @@
     uploadBox.append(pickLabel, quota);
     const queueList = make("ol", "admin-uploads__queue");
     queueList.setAttribute("aria-label", "สถานะการอัปโหลด"); queueList.hidden = true;
+    const recheckBox = make("div", "admin-uploads__recheck"); recheckBox.hidden = true;
+    recheckBox.setAttribute("role", "status"); recheckBox.setAttribute("aria-live", "polite");
+    const recheckText = make("p", "admin-uploads__recheck-text");
+    const recheckReload = button("โหลดรายการล่าสุด", "admin-uploads__recheck-reload"); recheckReload.hidden = true;
+    recheckBox.append(recheckText, recheckReload);
     const pendingBox = make("div", "admin-uploads__pending"); pendingBox.hidden = true;
     const pendingText = make("p");
     const retryButton = button("ลองลบไฟล์อีกครั้ง", "admin-uploads__retry");
@@ -133,7 +176,7 @@
     const conflictBox = make("div", "admin-uploads__conflict"); conflictBox.hidden = true;
     conflictBox.setAttribute("role", "alert");
     const reloadButton = button("โหลดรายการล่าสุด", "admin-uploads__reload");
-    conflictBox.append(make("p", "", ERROR_MESSAGES.CONFLICT), reloadButton);
+    conflictBox.append(make("p", "", MESSAGES.CONFLICT), reloadButton);
     const readErrorBox = make("div", "admin-uploads__read-error"); readErrorBox.hidden = true;
     const readRetry = button("ลองโหลดอีกครั้ง");
     readErrorBox.append(readRetry);
@@ -147,7 +190,7 @@
     const saveButton = button("บันทึกลำดับ รูปปก และคำบรรยาย", "admin-uploads__save");
     const discardButton = button("ยกเลิกการแก้ไข", "admin-uploads__discard");
     saveBar.append(make("p", "", "มีการแก้ไขลำดับ รูปปก หรือคำบรรยายที่ยังไม่บันทึก (อัปโหลดและลบได้หลังบันทึกหรือยกเลิก)"), saveButton, discardButton);
-    root.append(title, help, notice, readErrorBox, uploadBox, status, alert, queueList, pendingBox, conflictBox, noCover, list, empty, saveBar);
+    root.append(title, help, notice, readErrorBox, uploadBox, status, alert, queueList, recheckBox, pendingBox, conflictBox, noCover, list, empty, saveBar);
 
     // ---- model helpers ----
     const serverIds = () => state.items.map((item) => item.upload_id);
@@ -163,6 +206,7 @@
       if (state.order.join(",") !== serverIds().join(",") || state.cover !== serverCover()) return true;
       return state.items.some((item) => { const c = state.captions[item.upload_id]; return c && (c.th !== item.caption_th || c.en !== item.caption_en); });
     }
+    const locked = () => state.busy || state.checking;
     const canUpload = () => state.enabled && !state.archived && !state.conflict;
     const canEdit = () => !state.archived && !state.conflict;
     const ICONS = { ok: "✓", warn: "⚠", error: "✕", info: "ℹ" };
@@ -182,7 +226,12 @@
     }
     // The per-photo lines belong to one upload round; any new action starts with an empty list (owner polish).
     function clearQueue() { state.queue = []; renderQueue(); }
-    function clearWarnings() { state.warnings = []; alert.replaceChildren(); alert.hidden = true; }
+    function clearWarnings() { state.warnings = []; alert.replaceChildren(); alert.hidden = true; showRecheck(""); }
+    function showRecheck(text, withReload) {
+      recheckText.textContent = text || "";
+      recheckBox.hidden = !text;
+      recheckReload.hidden = !(text && withReload === true);
+    }
     function applyList(data) {
       state.loaded = true; state.readError = false;
       state.enabled = data.enabled; state.canWrite = data.can_write; state.limits = data.limits;
@@ -192,7 +241,7 @@
     }
     function thumbnail(item) {
       if (state.previews[item.upload_id]) return state.previews[item.upload_id];
-      return mediaOrigin && KEY_PATTERN.test(item.key_small) ? mediaOrigin + "/" + item.key_small : "";
+      return mediaOrigin && kind.keyPattern.test(item.key_small) ? mediaOrigin + "/" + item.key_small : "";
     }
 
     // ---- rendering ----
@@ -206,34 +255,35 @@
     }
     function renderControls() {
       const isDirty = dirty();
-      root.setAttribute("aria-busy", state.busy ? "true" : "false");
+      const busy = locked();
+      root.setAttribute("aria-busy", busy ? "true" : "false");
       readErrorBox.hidden = !state.readError;
       notice.hidden = !(state.archived || (state.loaded && !state.enabled));
-      notice.textContent = state.archived ? "สถานที่นี้เก็บถาวรแล้ว อัปโหลดและแก้ลำดับไม่ได้ แต่ลบรูปได้" : "ปิดการอัปโหลดรูปอยู่ในขณะนี้ (ยังลบ เรียงลำดับ เปลี่ยนรูปปก และแก้คำบรรยายได้)";
+      notice.textContent = state.archived ? kind.closedNotice : "ปิดการอัปโหลดรูปอยู่ในขณะนี้ (ยังลบ เรียงลำดับ เปลี่ยนรูปปก และแก้คำบรรยายได้)";
       uploadBox.hidden = !state.loaded || !canUpload();
-      input.disabled = state.busy || isDirty;
+      input.disabled = busy || isDirty;
       pickLabel.classList.toggle("is-disabled", input.disabled);
       if (state.limits) {
-        const left = Math.max(0, state.limits.per_place - state.items.length);
+        const left = Math.max(0, state.limits[kind.limitKey] - state.items.length);
         quota.textContent = `เพิ่มได้อีก ${left} รูป · วันนี้อัปโหลดได้อีก ${state.limits.daily_left} รูป`;
       }
       pendingBox.hidden = state.deletePending === 0;
       pendingText.textContent = `ไฟล์ของรูปที่ลบแล้ว ${state.deletePending} รายการ ยังลบออกจากที่เก็บรูปไม่สำเร็จ (รูปไม่แสดงบนเว็บแล้ว)`;
-      retryButton.disabled = state.busy;
+      retryButton.disabled = busy;
       conflictBox.hidden = !state.conflict;
-      reloadButton.disabled = state.busy;
+      reloadButton.disabled = busy;
       saveBar.hidden = !isDirty || state.conflict;
-      saveButton.disabled = state.busy || !canEdit();
-      discardButton.disabled = state.busy;
+      saveButton.disabled = busy || !canEdit();
+      discardButton.disabled = busy;
       noCover.hidden = !state.loaded || state.items.length === 0;
       noCoverInput.checked = state.cover === null;
-      noCoverInput.disabled = state.busy || !canEdit();
+      noCoverInput.disabled = busy || !canEdit();
       list.querySelectorAll("button, input").forEach((control) => {
         const role = control.dataset.role;
-        if (role === "delete") control.disabled = state.busy || isDirty;
-        else if (role === "up") control.disabled = state.busy || !canEdit() || control.dataset.first === "true";
-        else if (role === "down") control.disabled = state.busy || !canEdit() || control.dataset.last === "true";
-        else control.disabled = state.busy || !canEdit();
+        if (role === "delete") control.disabled = busy || isDirty;
+        else if (role === "up") control.disabled = busy || !canEdit() || control.dataset.first === "true";
+        else if (role === "down") control.disabled = busy || !canEdit() || control.dataset.last === "true";
+        else control.disabled = busy || !canEdit();
       });
     }
     function render(focus) {
@@ -302,7 +352,7 @@
       readRetry.disabled = true;
       say("กำลังโหลดรายการรูป", "info");
       try {
-        const data = await api.getPlaceUploads(token, { place_id: placeId });
+        const data = await api[kind.list](token, owner());
         if (!data.can_write) { root.hidden = true; return false; }
         applyList(data);
         root.hidden = false;
@@ -311,7 +361,7 @@
         logError("load", error);
         state.readError = true;
         root.hidden = false;
-        say("โหลดรายการรูปไม่สำเร็จ · " + errorMessage(error), "error");
+        say("โหลดรายการรูปไม่สำเร็จ · " + failText(error), "error");
       } finally {
         state.loading = false;
         readRetry.disabled = false;
@@ -321,13 +371,40 @@
       return state.loaded && !state.readError;
     }
 
-    async function reloadAfterUncertain(text, hint) {
+    // expect: { seen() → the reloaded list shows the intended result, done: confirmation text }. Never resends.
+    async function reloadAfterUncertain(text, hint, expect) {
       warn(text);
-      await load(STATUS.uncertain, "warn", hint);
+      const loaded = await load(STATUS.uncertain, "warn", hint);
+      if (!expect || state.destroyed) return;
+      if (loaded && expect.seen()) { showRecheck(expect.done); return; }
+      state.checking = true;
+      showRecheck(RECHECK_WAIT);
+      renderControls();
+      recheck(expect, hint, 0);
+    }
+
+    function stopChecks() {
+      if (cancelCheck) { cancelCheck(); cancelCheck = null; }
+      state.checking = false;
+    }
+
+    function recheck(expect, hint, step) {
+      cancelCheck = schedule(async () => {
+        cancelCheck = null;
+        // Leaving or closing the section cancels; a stale timer does nothing.
+        if (!state.checking || state.destroyed || !root.isConnected) { stopChecks(); return; }
+        const loaded = await load(STATUS.uncertain, "warn", hint);
+        if (!state.checking || state.destroyed) return;
+        if (loaded && expect.seen()) { state.checking = false; showRecheck(expect.done); renderControls(); return; }
+        if (step + 1 < RECHECK_DELAYS.length) { showRecheck(RECHECK_WAIT); recheck(expect, hint, step + 1); return; }
+        state.checking = false;
+        showRecheck(RECHECK_GIVE_UP, true);
+        renderControls();
+      }, RECHECK_DELAYS[step]);
     }
 
     function move(id, step, role) {
-      if (state.busy || !canEdit()) return;
+      if (locked() || !canEdit()) return;
       const index = state.order.indexOf(id);
       const target = index + step;
       if (index < 0 || target < 0 || target >= state.order.length) return;
@@ -349,12 +426,19 @@
     }
 
     async function save() {
-      if (state.busy || !canEdit() || !dirty()) return;
+      if (locked() || !canEdit() || !dirty()) return;
       const captions = captionsPayload();
       if (!captions) { say("คำบรรยายยาวเกิน 200 ตัวอักษร", "error"); return; }
       state.busy = true; clearWarnings(); clearQueue(); say("กำลังบันทึก", "info"); renderControls();
+      let expectSave = null;
       try {
-        const result = await api.savePlaceUploads(token, { place_id: placeId, expected_ids: serverIds(), order: state.order.slice(), cover_id: state.cover, captions });
+        const intended = { order: state.order.slice(), cover: state.cover, captions };
+        expectSave = {
+          done: RECHECK_DONE.save,
+          seen: () => serverIds().join(",") === intended.order.join(",") && serverCover() === intended.cover &&
+            state.items.every((item) => intended.captions[item.upload_id] && intended.captions[item.upload_id].th === item.caption_th && intended.captions[item.upload_id].en === item.caption_en)
+        };
+        const result = await api[kind.save](token, owner({ expected_ids: serverIds(), order: state.order.slice(), cover_id: state.cover, captions }));
         state.items = result.items.slice().sort((a, b) => a.sort_order - b.sort_order);
         resetLocal();
         say("บันทึกลำดับ รูปปก และคำบรรยายแล้ว", "ok");
@@ -363,14 +447,14 @@
       } catch (error) {
         logError("save", error);
         state.busy = false;
-        if (error && error.code === "CONFLICT") { state.conflict = true; say(ERROR_MESSAGES.CONFLICT, "warn"); render(); }
-        else if (isUncertain(error)) { say(STATUS.uncertain, "warn"); await reloadAfterUncertain(UNCERTAIN_CHANGE); }
-        else { say(errorMessage(error), "error"); renderControls(); }
+        if (error && error.code === "CONFLICT") { state.conflict = true; say(MESSAGES.CONFLICT, "warn"); render(); }
+        else if (isUncertain(error)) { say(STATUS.uncertain, "warn"); await reloadAfterUncertain(UNCERTAIN_CHANGE, undefined, expectSave); }
+        else { say(failText(error), "error"); renderControls(); }
       }
     }
 
     function discard() {
-      if (state.busy) return;
+      if (locked()) return;
       resetLocal();
       clearQueue();
       say("ยกเลิกการแก้ไขแล้ว", "info");
@@ -378,12 +462,12 @@
     }
 
     async function removeItem(id) {
-      if (state.busy || dirty()) return;
+      if (locked() || dirty()) return;
       const index = state.order.indexOf(id);
       if (index < 0 || !confirmFn(`ลบรูปที่ ${index + 1} ออกจากเว็บไซต์และที่เก็บรูป? การลบย้อนกลับไม่ได้`)) return;
       state.busy = true; clearWarnings(); clearQueue(); say("กำลังลบรูป", "info"); renderControls();
       try {
-        const result = await api.deletePlaceUpload(token, { place_id: placeId, upload_id: id, expected_ids: serverIds() });
+        const result = await api[kind.remove](token, owner({ upload_id: id, expected_ids: serverIds() }));
         state.items = state.items.filter((item) => item.upload_id !== id);
         if (state.previews[id] && global.URL && global.URL.revokeObjectURL) global.URL.revokeObjectURL(state.previews[id]);
         delete state.previews[id];
@@ -395,22 +479,22 @@
       } catch (error) {
         logError("delete", error);
         state.busy = false;
-        if (error && error.code === "CONFLICT") { state.conflict = true; say(ERROR_MESSAGES.CONFLICT, "warn"); render(); }
-        else if (isUncertain(error)) { say(STATUS.uncertain, "warn"); await reloadAfterUncertain(UNCERTAIN_CHANGE); }
-        else { say(errorMessage(error), "error"); renderControls(); }
+        if (error && error.code === "CONFLICT") { state.conflict = true; say(MESSAGES.CONFLICT, "warn"); render(); }
+        else if (isUncertain(error)) { say(STATUS.uncertain, "warn"); await reloadAfterUncertain(UNCERTAIN_CHANGE, undefined, { done: RECHECK_DONE.delete, seen: () => !byId(id) }); }
+        else { say(failText(error), "error"); renderControls(); }
       }
     }
 
     async function retryDeletes() {
-      if (state.busy) return;
+      if (locked()) return;
       state.busy = true; clearQueue(); say("กำลังลองลบไฟล์อีกครั้ง", "info"); renderControls();
       try {
-        const result = await api.retryPlaceUploadDeletes(token, { place_id: placeId });
+        const result = await api[kind.retry](token, owner());
         state.deletePending = result.still_pending;
         say(result.still_pending ? `ยังลบไฟล์ไม่สำเร็จ ${result.still_pending} รายการ กรุณาลองใหม่ภายหลัง` : "ลบไฟล์ที่ค้างอยู่ครบแล้ว", result.still_pending ? "warn" : "ok");
       } catch (error) {
         logError("retry deletes", error);
-        say(isUncertain(error) ? "ไม่แน่ใจผล กรุณาโหลดรายการใหม่" : errorMessage(error), isUncertain(error) ? "warn" : "error");
+        say(isUncertain(error) ? "ไม่แน่ใจผล กรุณาโหลดรายการใหม่" : failText(error), isUncertain(error) ? "warn" : "error");
       }
       state.busy = false; renderControls();
     }
@@ -424,7 +508,8 @@
       entry.state = "uploading"; entry.detail = `${megabytes} MB อาจใช้เวลาถึง 1 นาที`; renderQueue();
       say(`กำลังอัปโหลด ${entry.name}`, "info");
       try {
-        const result = await api.uploadPlaceImage(token, { place_id: placeId, format: prepared.format, large_b64: resize.toBase64(prepared.large.bytes), small_b64: resize.toBase64(prepared.small.bytes) });
+        entry.before = serverIds();
+        const result = await api[kind.upload](token, owner({ format: prepared.format, large_b64: resize.toBase64(prepared.large.bytes), small_b64: resize.toBase64(prepared.small.bytes) }));
         const item = result.item;
         if (!byId(item.upload_id)) {
           state.items.push(item);
@@ -443,7 +528,7 @@
       } catch (error) {
         logError("upload", error);
         if (isUncertain(error)) { entry.state = "uncertain"; entry.code = error.code; entry.detail = ""; renderQueue(); return "uncertain"; }
-        entry.state = "failed"; entry.code = error && error.code || "SERVER_ERROR"; entry.detail = errorMessage(error); renderQueue();
+        entry.state = "failed"; entry.code = error && error.code || "SERVER_ERROR"; entry.detail = failText(error); renderQueue();
         return error && error.code === "IMAGE_REJECTED" ? "next" : error && error.code === "CONFLICT" ? "conflict" : "stop";
       }
     }
@@ -463,11 +548,11 @@
     }
 
     async function pick(files) {
-      if (state.busy || !canUpload() || dirty()) return;
+      if (locked() || !canUpload() || dirty()) return;
       const picked = Array.from(files || []);
       if (!picked.length) return;
-      const room = Math.max(0, state.limits.per_place - state.items.length);
-      state.queue = picked.map((file, index) => ({ file, name: String(file.name || `รูปที่ ${index + 1}`), state: index < room ? "queued" : "failed", code: index < room ? "" : "ROOM", detail: index < room ? "" : "เกินจำนวนสูงสุด 20 รูปต่อสถานที่" }));
+      const room = Math.max(0, state.limits[kind.limitKey] - state.items.length);
+      state.queue = picked.map((file, index) => ({ file, name: String(file.name || `รูปที่ ${index + 1}`), state: index < room ? "queued" : "failed", code: index < room ? "" : "ROOM", detail: index < room ? "" : kind.roomFull }));
       state.busy = true; clearWarnings(); renderQueue(); renderControls();
       let outcome = "next";
       for (const entry of state.queue) {
@@ -478,8 +563,13 @@
       state.busy = false;
       renderQueue();
       const hint = isPhone() && state.queue.some((entry) => entry.state === "uncertain" || entry.state === "failed" && !NOT_DEVICE_CODES.includes(entry.code));
-      if (outcome === "uncertain") { say(STATUS.uncertain, "warn", hint); await reloadAfterUncertain(UNCERTAIN_UPLOAD, hint); }
-      else if (outcome === "conflict") { state.conflict = true; say(ERROR_MESSAGES.CONFLICT, "warn"); render(); }
+      if (outcome === "uncertain") {
+        const unsure = state.queue.find((entry) => entry.state === "uncertain");
+        const before = unsure && unsure.before || serverIds();
+        say(STATUS.uncertain, "warn", hint);
+        await reloadAfterUncertain(UNCERTAIN_UPLOAD, hint, { done: RECHECK_DONE.upload, seen: () => state.items.some((item) => !before.includes(item.upload_id)) });
+      }
+      else if (outcome === "conflict") { state.conflict = true; say(MESSAGES.CONFLICT, "warn"); render(); }
       else { const summary = uploadSummary(state.queue); say(summary.text, summary.tone, hint); render(); }
       return outcome;
     }
@@ -489,8 +579,10 @@
     discardButton.addEventListener("click", discard);
     retryButton.addEventListener("click", retryDeletes);
     reloadButton.addEventListener("click", () => { clearWarnings(); load("โหลดรายการล่าสุดแล้ว", "ok"); });
+    recheckReload.addEventListener("click", () => { if (locked()) return; clearWarnings(); load("โหลดรายการล่าสุดแล้ว", "ok"); });
     readRetry.addEventListener("click", () => load());
     noCoverInput.addEventListener("change", () => { if (noCoverInput.checked) { state.cover = null; renderControls(); } });
+    // A running F-32 check is a read: leaving the page is safe then and is not asked about.
     const beforeUnload = (event) => { if (state.busy || dirty()) { event.preventDefault(); event.returnValue = ""; } };
     if (global.addEventListener) global.addEventListener("beforeunload", beforeUnload);
 
@@ -498,14 +590,21 @@
       load, pick, save, discard, retryDeletes,
       remove: removeItem,
       move: (id, step) => move(id, step, step < 0 ? "up" : "down"),
-      setCover: (id) => { if (state.busy || !canEdit()) return; state.cover = id; render(); },
+      setCover: (id) => { if (locked() || !canEdit()) return; state.cover = id; render(); },
       setCaption: (id, lang, text) => { if (state.captions[id]) { state.captions[id][lang] = text; render(); } },
       snapshot: () => JSON.parse(JSON.stringify({ loaded: state.loaded, enabled: state.enabled, archived: state.archived, items: serverIds(), order: state.order, cover: state.cover,
         dirty: dirty(), busy: state.busy, conflict: state.conflict, deletePending: state.deletePending, warnings: state.warnings, status: statusText.textContent, tone: status.dataset.tone || "",
-        queue: state.queue.map((entry) => ({ name: entry.name, state: entry.state, detail: entry.detail })), limits: state.limits }))
+        queue: state.queue.map((entry) => ({ name: entry.name, state: entry.state, detail: entry.detail })), limits: state.limits })),
+      // Leaving or closing the section: stops pending F-32 checks and the leave warning of this instance.
+      destroy: () => {
+        state.destroyed = true;
+        stopChecks();
+        if (global.removeEventListener) global.removeEventListener("beforeunload", beforeUnload);
+      }
     };
     return load().then(() => controller);
   }
 
   global.TakhunAdminPlaceUploads = Object.freeze({ init, IMAGE_REASON_MESSAGES, ERROR_MESSAGES });
+  global.TakhunAdminRouteUploads = Object.freeze({ init: initRoute, IMAGE_REASON_MESSAGES, ERROR_MESSAGES: ROUTE_ERROR_MESSAGES });
 })(typeof window !== "undefined" ? window : globalThis);
