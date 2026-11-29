@@ -133,7 +133,8 @@
     if (!canWrite || !record) return;
     (TRANSITIONS[record.status] || []).filter(status => status !== "deleted").forEach(status => elements.lifecycle.appendChild(button(`เปลี่ยนเป็น ${STATUS_LABELS[status]}`, () => transition(status))));
   }
-  function mediaOrigin() { const config = global.APP_CONFIG; return config && config.MEDIA_ORIGIN || ""; }
+  // js/config.js declares a top-level const: a global binding, not a window property (staging bug 2026-11-29).
+  function mediaOrigin() { let config = global.APP_CONFIG; try { if (typeof APP_CONFIG !== "undefined") config = APP_CONFIG; } catch (_error) { /* window property only */ } return config && config.MEDIA_ORIGIN || ""; }
   // Photos are live at once and independent of the route form (own state, own requests), so a route save never waits
   // for them and a running upload keeps going through a route save. Create mode and read-only accounts get no section.
   function unmountUploads() {

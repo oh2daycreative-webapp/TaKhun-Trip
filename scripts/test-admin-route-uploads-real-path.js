@@ -44,7 +44,7 @@ function page(role) {
   const html = fs.readFileSync(path.join(root, "public/admin/routes.html"), "utf8");
   const stubs = `<script>
   const APP_CONFIG = Object.freeze({ API_URL: "https://script.google.com/macros/s/AKfycbzlF57vzvOiISulDbC7P6Y2CDEqhqC3NUZWFrd-I9KIBDEN6hYfpfhVWkmdlS9RxmXP9g/exec", DEFAULT_LANG: "th", MEDIA_ORIGIN: "https://media.example" });
-  window.APP_CONFIG = APP_CONFIG;
+  // Like the real js/config.js: a top-level const only (a global binding, NOT a window property; staging bug 2026-11-29).
   window.TakhunAdminAuth = { readSession: () => ({ token: ${JSON.stringify(TOKENS[role])}, role: ${JSON.stringify(role)} }) };
   window.TakhunAdminShell = { init: async () => {
     document.querySelector("[data-admin-guard]").hidden = true;
@@ -82,6 +82,7 @@ const prelude = `
   const section = () => $("[data-route-uploads]");
   const uploadReads = () => requests.filter((r) => r.action === "adminGetRouteUploads");
   const queue = () => $$(".admin-uploads__queue-item", section()).map((n) => n.textContent);
+  const thumbs = () => $$(".admin-uploads__item", section()).map((li) => { const img = li.querySelector("img.admin-uploads__thumb"); return img ? img.getAttribute("src") : "none"; });
   const items = () => $$(".admin-uploads__item", section()).map((n) => n.dataset.uploadId);
   async function open(name) {
     await until(() => $$("[data-route-list] article").some((a) => a.querySelector("h3").textContent === name), "list shows " + name);
@@ -118,7 +119,7 @@ const editorScenario = (photos) => `(async () => {
   const files = ${JSON.stringify(photos)};
   pick([["one.jpg", files.one], ["two.jpg", files.two]]);
   await until(roundDone, "upload round");
-  out.upload = { queue: queue(), items: items(), thumb: $(".admin-uploads__thumb", section()).getAttribute("src") };
+  out.upload = { queue: queue(), items: items(), thumbs: thumbs() };
   // Reorder, cover, caption, save.
   const [first, second] = items();
   $("li[data-upload-id='" + first + "'] [data-role=down]", section()).click();
@@ -144,6 +145,11 @@ const editorScenario = (photos) => `(async () => {
   $("li[data-upload-id='" + second + "'] [data-role=delete]", section()).click();
   await until(() => $(".admin-uploads__result-text", section()).textContent === "ลบรูปแล้ว", "photo delete");
   out.remove = { items: items() };
+  // Reopen the same route: no local previews any more, thumbnails come from the media origin.
+  await back();
+  await open("ทดสอบรูปเส้นทาง");
+  await until(() => items().length === 2, "route A reopened");
+  out.reopen = { items: items(), thumbs: thumbs() };
   // Back to the list: unmounted. Route B: re-mounted with route B's id.
   await back();
   out.unmounted = { hidden: section().hidden, children: section().children.length };
@@ -231,7 +237,9 @@ async function runPage(backend, role, width, scenario) {
 
   assert.deepEqual(out.upload.queue, ["one.jpgอัปโหลดแล้ว", "two.jpgอัปโหลดแล้ว"]);
   assert.equal(out.upload.items.length, 2);
-  assert.match(out.upload.thumb, /^blob:/, "new photo previewed from the local file");
+  assert.ok(out.upload.thumbs.length === 2 && out.upload.thumbs.every((src) => /^blob:/.test(src)), "new photos previewed from the local file: " + JSON.stringify(out.upload.thumbs));
+  const prefix = "https://media.example/uploads/routes/" + ROUTE_A.toLowerCase() + "/";
+  assert.ok(out.reopen.thumbs.length === 2 && out.reopen.thumbs.every((src) => src.startsWith(prefix) && /^[a-f0-9]{32}-800.(?:webp|jpg)$/.test(src.slice(prefix.length))), "reopened route: thumbnails from the media origin (staging bug 2026-11-29): " + JSON.stringify(out.reopen.thumbs));
   assert.equal(out.routeDirtyAfterCaption.saveDisabled, false, "typing a caption does not lock the route form");
   assert.deepEqual(out.save.items, [out.upload.items[1], out.upload.items[0]]);
   assert.equal(out.save.cover, out.upload.items[0]);
