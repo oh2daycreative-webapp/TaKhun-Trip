@@ -257,6 +257,8 @@ if ($LASTEXITCODE -ne 0) { throw "Admin place uploads UI native browser verifica
 if ($LASTEXITCODE -ne 0) { throw "Admin place uploads real-path browser verification failed." }
 & node (Join-Path $PSScriptRoot "test-admin-uploads-f32.js")
 if ($LASTEXITCODE -ne 0) { throw "Admin uploads F-32 + route adapter verification failed." }
+& node (Join-Path $PSScriptRoot "test-admin-route-uploads-real-path.js")
+if ($LASTEXITCODE -ne 0) { throw "Admin route uploads real-path browser verification failed." }
 & node (Join-Path $PSScriptRoot "test-admin-place-regressions.js")
 if ($LASTEXITCODE -ne 0) { throw "Admin Place integrated regression verification failed." }
 & node (Join-Path $PSScriptRoot "test-crypto-service.js")

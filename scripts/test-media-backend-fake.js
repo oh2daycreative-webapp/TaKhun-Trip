@@ -49,7 +49,9 @@ function fakeSheet(name, rows) {
 
 // admins: { token: { admin_id, role } }. Returns { handle(bodyText) → response text, table(name), objects, props }.
 // places: optional extra [place_id, status] rows. objects: key -> Buffer of the stored file (served by browser tests).
-function createBackend({ placeId, placeStatus = "published", places = [], admins, props: extraProps = {}, validAccessKeyId = "AKIDTEST" }) {
+// extraSheets (phase 2a): optional { sheetName: [headerRow, ...rows] } or { sheetName: { rows, formats: { header: numberFormat } } }
+// added next to the default sheets (e.g. routes; a boolean column needs format "0" like the real sheet).
+function createBackend({ placeId, placeStatus = "published", places = [], admins, props: extraProps = {}, validAccessKeyId = "AKIDTEST", extraSheets = {} }) {
   const props = Object.assign({ SPREADSHEET_ID: "staging-spreadsheet-id", MEDIA_UPLOAD_ENABLED: "true",
     R2_ACCOUNT_ID: "0123456789abcdef0123456789abcdef", R2_BUCKET: "takhun-media-staging", R2_ACCESS_KEY_ID: "AKIDTEST", R2_SECRET_ACCESS_KEY: "sEcReT/test+key=" }, extraProps);
   const objects = new Map();
@@ -59,6 +61,11 @@ function createBackend({ placeId, placeStatus = "published", places = [], admins
     media_uploads: fakeSheet("media_uploads", [UPLOAD_HEADERS]),
     activity_logs: fakeSheet("activity_logs", [AUDIT_HEADERS])
   };
+  for (const [name, spec] of Object.entries(extraSheets)) {
+    const rows = Array.isArray(spec) ? spec : spec.rows;
+    sheets[name] = fakeSheet(name, rows);
+    for (const [header, format] of Object.entries(Array.isArray(spec) ? {} : spec.formats || {})) sheets[name].getRange(1, rows[0].indexOf(header) + 1, sheets[name].getMaxRows(), 1).setNumberFormat(format);
+  }
   const context = {
     console: { log() {} }, JSON, Date,
     PropertiesService: { getScriptProperties: () => ({ getProperty: (k) => (Object.prototype.hasOwnProperty.call(props, k) ? props[k] : null), setProperty: (k, v) => { props[k] = String(v); } }) },
