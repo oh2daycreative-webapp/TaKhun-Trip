@@ -9,8 +9,10 @@
 var R2SigV4_ALGORITHM_ = "AWS4-HMAC-SHA256";
 var R2SigV4_EMPTY_SHA256_ = "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855";
 // Place photos: uploads/places/<lower-case place id>/<first 32 hex of the large file's SHA-256>-(800|1600).(webp|jpg).
+// Route photos (phase 2a, D31): the same shape under uploads/routes/<lower-case route id>/.
 // Health check (T11): uploads/healthcheck/<64 hex>.webp. Nothing else can be written or deleted.
 var R2SigV4_PLACE_KEY_PATTERN_ = /^uploads\/places\/[a-z0-9][a-z0-9-]{0,63}\/[a-f0-9]{32}-(?:800|1600)\.(?:webp|jpg)$/;
+var R2SigV4_ROUTE_KEY_PATTERN_ = /^uploads\/routes\/[a-z0-9][a-z0-9-]{0,63}\/[a-f0-9]{32}-(?:800|1600)\.(?:webp|jpg)$/;
 var R2SigV4_HEALTH_KEY_PATTERN_ = /^uploads\/healthcheck\/[a-f0-9]{64}\.webp$/;
 
 // ---- Pure signing functions (tested against the official AWS SigV4 test suite) ----
@@ -120,7 +122,8 @@ function R2SigV4_config_() {
 }
 
 function R2SigV4_assertKey_(key) {
-  if (typeof key !== "string" || key.length > 200 || (!R2SigV4_PLACE_KEY_PATTERN_.test(key) && !R2SigV4_HEALTH_KEY_PATTERN_.test(key))) {
+  if (typeof key !== "string" || key.length > 200 ||
+      (!R2SigV4_PLACE_KEY_PATTERN_.test(key) && !R2SigV4_ROUTE_KEY_PATTERN_.test(key) && !R2SigV4_HEALTH_KEY_PATTERN_.test(key))) {
     throw new Error("R2_KEY");
   }
 }

@@ -188,6 +188,68 @@
     return image;
   }
 
+  // ---- uploaded route photos (phase 2a task 9; spec v6.0 D31, D32 Q2) ----
+  // A parallel branch: the place code above is not used for routes. Same rules: only with an https MEDIA_ORIGIN, at
+  // most one call of each kind per page (list = every published route cover; detail = one route's cover + gallery after
+  // useRouteUploads(id)), the call goes out only when the first route image renders, any failure = no uploads.
+  // Covers are matched by media id: mediaIdFor("route", id) drops a leading "route-", so the key does too.
+  const ROUTE_UPLOAD_KEY = /^uploads\/routes\/([a-z0-9][a-z0-9-]{0,63})\/([a-f0-9]{32})-(800|1600)\.(webp|jpg)$/;
+  const ROUTE_ID = /^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/;
+  let routeUploadsScope = "";
+  const routeUploadsCache = new Map(); // "" = list mode, route id = detail mode
+  const routeKey = (routeId) => cleanId(routeId).replace(/^route-/, "");
+
+  function safeRoutePhoto(value, routeId) {
+    if (!value || typeof value !== "object" || Array.isArray(value) || Object.keys(value).sort().join(",") !== PHOTO_KEYS.join(",")) return null;
+    const large = ROUTE_UPLOAD_KEY.exec(String(value.key_large)), small = ROUTE_UPLOAD_KEY.exec(String(value.key_small));
+    const extension = value.format === "jpeg" ? "jpg" : value.format === "webp" ? "webp" : "";
+    if (!large || !small || large[1] !== cleanId(routeId) || small[1] !== large[1] || small[2] !== large[2] || large[3] !== "1600" || small[3] !== "800" || large[4] !== extension || small[4] !== extension) return null;
+    if (![value.width, value.height, value.width_small, value.height_small].every(validDimension)) return null;
+    if (typeof value.caption_th !== "string" || typeof value.caption_en !== "string" || value.caption_th.length > 400 || value.caption_en.length > 400) return null;
+    return Object.freeze({ ...value });
+  }
+
+  function normalizeRouteUploads(data, scope) {
+    const covers = new Map(), gallery = new Map();
+    if (scope) {
+      if (data?.route_id !== scope) return NO_UPLOADS;
+      const cover = data.cover === null ? null : safeRoutePhoto(data.cover, scope);
+      if (cover) covers.set(routeKey(scope), cover);
+      const photos = Array.isArray(data.gallery) ? data.gallery.map((photo) => safeRoutePhoto(photo, scope)).filter(Boolean) : [];
+      gallery.set(routeKey(scope), photos.filter((photo) => !cover || photo.key_large !== cover.key_large));
+    } else if (data?.covers && typeof data.covers === "object" && !Array.isArray(data.covers)) {
+      for (const [routeId, photo] of Object.entries(data.covers)) {
+        const safe = ROUTE_ID.test(routeId) ? safeRoutePhoto(photo, routeId) : null;
+        if (safe) covers.set(routeKey(routeId), safe);
+      }
+    }
+    return Object.freeze({ covers, gallery });
+  }
+
+  // The route detail page calls this before rendering, so its single call also brings the gallery.
+  function useRouteUploads(routeId) {
+    if (!routeUploadsScope && ROUTE_ID.test(String(routeId || ""))) routeUploadsScope = String(routeId);
+  }
+
+  function loadRouteUploads(scope = "") {
+    if (routeUploadsCache.has(scope)) return routeUploadsCache.get(scope);
+    let pending;
+    if (!mediaOrigin() || typeof global.TakhunApi?.getRouteUploads !== "function") pending = Promise.resolve(NO_UPLOADS);
+    else pending = Promise.resolve().then(() => global.TakhunApi.getRouteUploads(scope)).then((data) => normalizeRouteUploads(data, scope)).catch(() => NO_UPLOADS);
+    routeUploadsCache.set(scope, pending);
+    return pending;
+  }
+
+  function routeUploadsFor(key) {
+    return loadRouteUploads(routeUploadsScope && routeKey(routeUploadsScope) === key ? routeUploadsScope : "");
+  }
+
+  // The uploaded photos of one route for its photo grid, in sort order, without the cover.
+  function uploadedRouteGallery(routeId) {
+    const key = routeKey(routeId);
+    return (routeUploadsScope && routeKey(routeUploadsScope) === key ? loadRouteUploads(routeUploadsScope) : Promise.resolve(NO_UPLOADS)).then((data) => data.gallery.get(key) || []);
+  }
+
   function applyRequestOptions(image, options) {
     if (options.loading === "eager" || options.loading === "lazy") image.loading = options.loading;
     if (["high", "low", "auto"].includes(options.fetchPriority)) {
@@ -282,6 +344,29 @@
         });
       });
     }
+    // Uploaded cover of a route (route cards, route detail hero, home and search route cards): same swap as places.
+    const routeMatch = options.type === "route" && role === "card" ? /^route-(.+)-cover$/.exec(String(options.mediaId || "")) : null;
+    if (routeMatch) {
+      routeUploadsFor(routeMatch[1]).then((data) => {
+        const photo = data.covers.get(routeMatch[1]);
+        if (!photo || mount._takhunMediaGeneration !== generation) return;
+        whenNear(mount, options, () => {
+          if (mount._takhunMediaGeneration !== generation) return;
+          const image = uploadedImage(photo, { ...options, loading: "eager" }, null);
+          image.setAttribute("data-media-runtime", "uploaded");
+          image.addEventListener("load", () => {
+            if (mount._takhunMediaGeneration !== generation || !mount.isConnected) return;
+            mount._takhunUploadedGeneration = generation;
+            replaceRuntime(image);
+            image.addEventListener("error", () => {
+              if (mount._takhunMediaGeneration !== generation || current !== image) return;
+              mount._takhunUploadedGeneration = 0;
+              showManifest();
+            }, { once: true });
+          }, { once: true });
+        });
+      });
+    }
     loadManifest().then(() => {
       if (mount._takhunMediaGeneration !== generation || !mount.isConnected) return;
       const model = options.entityType && options.entityId && options.role
@@ -319,5 +404,5 @@
   }
 
   global.TakhunMedia = Object.freeze({ mediaIdFor, placeholderPath, isLocalGeneratedPath, isLocalPlaceholderPath, normalizeManifest, loadManifest, pictureModel, pictureModelForEntityRole, renderImage,
-    usePlaceUploads, uploadedGallery, renderUploadedImage });
+    usePlaceUploads, uploadedGallery, renderUploadedImage, useRouteUploads, uploadedRouteGallery });
 })(window);

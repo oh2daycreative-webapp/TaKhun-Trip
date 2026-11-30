@@ -150,6 +150,8 @@ foreach ($html in $htmlFiles) {
 if ($LASTEXITCODE -ne 0) { throw "Media pipeline verification failed." }
 & node (Join-Path $PSScriptRoot "test-media-uploads-real-path.js")
 if ($LASTEXITCODE -ne 0) { throw "Public upload layer real-path verification failed." }
+& node (Join-Path $PSScriptRoot "test-media-route-uploads-real-path.js")
+if ($LASTEXITCODE -ne 0) { throw "Public route upload layer real-path verification failed." }
 & node (Join-Path $PSScriptRoot "test-media-worker.mjs")
 if ($LASTEXITCODE -ne 0) { throw "Media Worker verification failed." }
 & node (Join-Path $PSScriptRoot "test-content-data.js")
@@ -193,6 +195,8 @@ if ($LASTEXITCODE -ne 0) { throw "Public API client behavior verification failed
 if ($LASTEXITCODE -ne 0) { throw "Admin API transport verification failed." }
 & node (Join-Path $PSScriptRoot "test-admin-place-uploads-api.js")
 if ($LASTEXITCODE -ne 0) { throw "Admin place uploads API verification failed." }
+& node (Join-Path $PSScriptRoot "test-admin-route-uploads-api.js")
+if ($LASTEXITCODE -ne 0) { throw "Admin route uploads API verification failed." }
 & node (Join-Path $PSScriptRoot "test-admin-auth.js")
 if ($LASTEXITCODE -ne 0) { throw "Admin browser auth verification failed." }
 & node (Join-Path $PSScriptRoot "test-admin-shell.js")
@@ -253,6 +257,10 @@ if ($LASTEXITCODE -ne 0) { throw "Admin image resize native browser verification
 if ($LASTEXITCODE -ne 0) { throw "Admin place uploads UI native browser verification failed." }
 & node (Join-Path $PSScriptRoot "test-admin-place-uploads-real-path.js")
 if ($LASTEXITCODE -ne 0) { throw "Admin place uploads real-path browser verification failed." }
+& node (Join-Path $PSScriptRoot "test-admin-uploads-f32.js")
+if ($LASTEXITCODE -ne 0) { throw "Admin uploads F-32 + route adapter verification failed." }
+& node (Join-Path $PSScriptRoot "test-admin-route-uploads-real-path.js")
+if ($LASTEXITCODE -ne 0) { throw "Admin route uploads real-path browser verification failed." }
 & node (Join-Path $PSScriptRoot "test-admin-place-regressions.js")
 if ($LASTEXITCODE -ne 0) { throw "Admin Place integrated regression verification failed." }
 & node (Join-Path $PSScriptRoot "test-crypto-service.js")
@@ -319,6 +327,12 @@ if ($LASTEXITCODE -ne 0) { throw "media_uploads schema verification failed." }
 if ($LASTEXITCODE -ne 0) { throw "Media upload service verification failed." }
 & node (Join-Path $PSScriptRoot "test-media-upload-public.js")
 if ($LASTEXITCODE -ne 0) { throw "Media upload public read verification failed." }
+& node (Join-Path $PSScriptRoot "test-media-upload-route-service.js")
+if ($LASTEXITCODE -ne 0) { throw "Route photo admin actions verification failed." }
+& node (Join-Path $PSScriptRoot "test-media-upload-route-public.js")
+if ($LASTEXITCODE -ne 0) { throw "Route photo public read verification failed." }
+& node (Join-Path $PSScriptRoot "test-media-upload-golden.js")
+if ($LASTEXITCODE -ne 0) { throw "Place upload golden (byte-identical) verification failed." }
 & node (Join-Path $PSScriptRoot "test-routes.js")
 if ($LASTEXITCODE -ne 0) { throw "Routes behavior verification failed." }
 & node (Join-Path $PSScriptRoot "test-trip-planner.js")

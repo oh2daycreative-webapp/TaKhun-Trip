@@ -15,6 +15,8 @@
   let record = null, stops = [], placeResults = [], placePage = 1, placeTotalPages = 0, placeGeneration = 0, placeBusy = false, dirty = false, blocked = false, currentView = "list";
   let deleteAuditWarning = "", mutationMessageGeneration = 0;
   let uncertainMarkerKey = "", uncertainGeneration = 0, uncertainReadyGeneration = -1;
+  // Phase 2a task 8: the uploaded-photos section (TakhunAdminRouteUploads) under the form, for an existing route only.
+  let uploads = null, uploadsKey = "", uploadsGeneration = 0;
 
   // F-22: show timestamps as Thai local date/time ("yyyy-MM-dd HH:mm:ss" = Bangkok wall time; ISO = UTC instant).
   function thaiDateTime(value){if(value===undefined||value===null||value==="")return "-";const text=String(value);const local=/^(\d{4})-(\d{2})-(\d{2}) (\d{2}):(\d{2}):(\d{2})$/.exec(text);const date=local?new Date(Date.UTC(+local[1],+local[2]-1,+local[3],+local[4]-7,+local[5],+local[6])):new Date(text);if(Number.isNaN(date.getTime()))return text;try{return new Intl.DateTimeFormat("th-TH",{dateStyle:"medium",timeStyle:"short",timeZone:"Asia/Bangkok"}).format(date);}catch(_error){return text;}}
@@ -62,7 +64,8 @@
       uncertain: q("[data-route-uncertain]"), uncertainReconcile: q("[data-route-uncertain-reconcile]"), uncertainComplete: q("[data-route-uncertain-complete]"),
       editor: q("[data-route-editor]"), editorTitle: q("[data-route-editor-title]"), editorStatus: q("[data-route-editor-status]"), identity: q("[data-route-identity]"), back: q("[data-route-back]"),
       contentFields: q("[data-route-content-fields]"), stopsFields: q("[data-route-stops-fields]"), stops: q("[data-route-stops]"), lifecycle: q("[data-route-lifecycle]"), save: q("[data-route-save]"), delete: q("[data-route-delete]"), reconcile: q("[data-route-reconcile]"),
-      placeKeyword: q("[data-route-place-keyword]"), placeSearch: q("[data-route-place-search]"), placeResults: q("[data-route-place-results]"), addStop: q("[data-route-add-stop]"), placeNext: q("[data-route-place-next]"), placeStatus: q("[data-route-place-status]")
+      placeKeyword: q("[data-route-place-keyword]"), placeSearch: q("[data-route-place-search]"), placeResults: q("[data-route-place-results]"), addStop: q("[data-route-add-stop]"), placeNext: q("[data-route-place-next]"), placeStatus: q("[data-route-place-status]"),
+      uploads: q("[data-route-uploads]")
     };
   }
   function listPayload() { return { keyword: filters.keyword, status: filters.status, page, page_size: PAGE_SIZE }; }
@@ -130,6 +133,33 @@
     if (!canWrite || !record) return;
     (TRANSITIONS[record.status] || []).filter(status => status !== "deleted").forEach(status => elements.lifecycle.appendChild(button(`เปลี่ยนเป็น ${STATUS_LABELS[status]}`, () => transition(status))));
   }
+  // js/config.js declares a top-level const: a global binding, not a window property (staging bug 2026-11-29).
+  function mediaOrigin() { let config = global.APP_CONFIG; try { if (typeof APP_CONFIG !== "undefined") config = APP_CONFIG; } catch (_error) { /* window property only */ } return config && config.MEDIA_ORIGIN || ""; }
+  // Photos are live at once and independent of the route form (own state, own requests), so a route save never waits
+  // for them and a running upload keeps going through a route save. Create mode and read-only accounts get no section.
+  function unmountUploads() {
+    uploadsGeneration += 1; uploadsKey = "";
+    if (uploads && typeof uploads.destroy === "function") uploads.destroy();
+    uploads = null;
+    if (elements && elements.uploads) { elements.uploads.replaceChildren(); elements.uploads.hidden = true; }
+  }
+  function mountUploads() {
+    if (!elements.uploads || !global.TakhunAdminRouteUploads || !global.TakhunImageResize || !canWrite || !record) { if (uploadsKey) unmountUploads(); return; }
+    const closed = record.status === "archived" || record.status === "deleted";
+    const key = `${record.route_id}|${closed}`;
+    if (key === uploadsKey) return;
+    unmountUploads();
+    uploadsKey = key;
+    const turn = uploadsGeneration, root = elements.uploads;
+    let started;
+    try { started = global.TakhunAdminRouteUploads.init({ root, api: global.TakhunAdminApi, resize: global.TakhunImageResize, token, routeId: record.route_id, archived: closed, mediaOrigin: mediaOrigin() }); }
+    catch (_error) { uploadsKey = ""; return; }
+    Promise.resolve(started).then(component => {
+      if (turn === uploadsGeneration) { uploads = component; return; }
+      if (component && typeof component.destroy === "function") component.destroy();
+      if (!uploadsKey) { root.replaceChildren(); root.hidden = true; }
+    }, () => { if (turn === uploadsGeneration) uploadsKey = ""; });
+  }
   function renderEditor() {
     currentView = "editor"; show(elements.listView, false); show(elements.editorView, true);
     const content = record ? record.content : emptyContent(); fillContent(content);
@@ -137,6 +167,7 @@
     elements.editorTitle.textContent = record ? (canWrite ? "แก้ไขเส้นทาง" : "รายละเอียดเส้นทาง") : "สร้างเส้นทางใหม่";
     elements.identity.textContent = record ? `${record.route_id} · ${STATUS_LABELS[record.status]}` : "เส้นทางใหม่ · ฉบับร่าง";
     blocked = false; mutationBusy = false; setDirty(false); renderStops(); renderLifecycle(); announce(canWrite ? "" : "บัญชีนี้ดูข้อมูลได้อย่างเดียว", true); syncMutationControls();
+    mountUploads();
   }
   async function openEditor(routeId) {
     if (mutationRequestBusy) { announce("กำลังรอผลการบันทึก กรุณารอให้รายการเสร็จสิ้น", currentView === "editor"); return; }
@@ -206,7 +237,7 @@
     let result;
     try { result = await global.TakhunAdminApi.deleteRoute(token, { route_id: record.route_id, expected_revision: record.revision }); }
     catch (error) { mutationRequestBusy = false; blockFor(error, false); mutationBusy = false; syncMutationControls(); return; }
-    mutationRequestBusy = false; mutationBusy = false; setDirty(false); currentView = "list"; show(elements.editorView, false); show(elements.listView, true); syncMutationControls();
+    mutationRequestBusy = false; mutationBusy = false; setDirty(false); currentView = "list"; unmountUploads(); show(elements.editorView, false); show(elements.listView, true); syncMutationControls();
     // Keep the confirmed Delete's audit notice when any pending list read finishes.
     deleteAuditWarning = result.audit_status === "unconfirmed" ? "ลบแล้ว แต่ยังยืนยันบันทึกตรวจสอบไม่ได้" : "";
     await loadList(true);
@@ -250,7 +281,7 @@
   function bind() {
     elements.filters.addEventListener("submit", event => { event.preventDefault(); filters = { keyword: elements.filters.elements.namedItem("keyword").value.trim(), status: elements.filters.elements.namedItem("status").value }; loadList(true); });
     elements.refresh.addEventListener("click", () => loadList(false)); elements.create.addEventListener("click", () => openEditor(""));
-    elements.back.addEventListener("click", () => { if (mutationRequestBusy) { announce("กำลังรอผลการบันทึก กรุณารอให้รายการเสร็จสิ้น", true); return; } if (dirty && !global.confirm("มีข้อมูลที่ยังไม่บันทึก ต้องการกลับรายการหรือไม่?")) return; detailGeneration += 1; mutationBusy = false; blocked = false; invalidatePlaceSearch(); setDirty(false); currentView = "list"; show(elements.editorView, false); show(elements.listView, true); loadList(false); });
+    elements.back.addEventListener("click", () => { if (mutationRequestBusy) { announce("กำลังรอผลการบันทึก กรุณารอให้รายการเสร็จสิ้น", true); return; } if (dirty && !global.confirm("มีข้อมูลที่ยังไม่บันทึก ต้องการกลับรายการหรือไม่?")) return; detailGeneration += 1; mutationBusy = false; blocked = false; invalidatePlaceSearch(); setDirty(false); currentView = "list"; unmountUploads(); show(elements.editorView, false); show(elements.listView, true); loadList(false); });
     elements.editor.addEventListener("submit", save); elements.delete.addEventListener("click", removeRoute); elements.reconcile.addEventListener("click", reconcileEditor);
     elements.placeSearch.addEventListener("click", () => searchPlaces(true)); elements.placeNext.addEventListener("click", () => searchPlaces(false)); elements.addStop.addEventListener("click", addStop);
     elements.editor.addEventListener("input", () => { if (currentView === "editor") setDirty(true); }); elements.editor.addEventListener("change", () => { if (currentView === "editor") setDirty(true); });

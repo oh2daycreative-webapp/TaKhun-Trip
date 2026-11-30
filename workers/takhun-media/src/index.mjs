@@ -1,10 +1,11 @@
-// takhun-media: read-only image server for uploaded place photos in R2 (spec T4, T12, D9, D14).
+// takhun-media: read-only image server for uploaded place and route photos in R2 (spec T4, T12, D9, D14, D31).
 // GET/HEAD only; the key must be exactly what the backend writes:
 //   uploads/places/<lower-case place id>/<first 32 hex of the large file's SHA-256>-(800|1600).(webp|jpg)
+//   uploads/routes/<lower-case route id>/<first 32 hex of the large file's SHA-256>-(800|1600).(webp|jpg)
 // Anything else is 404 and never reaches the bucket. The Worker only reads (get/head): no put, delete or list.
 // Keys are content hashes, so a found object never changes: cached for 1 year, immutable. Misses and errors are not
 // cached, so a deleted photo is never served from a cached "found".
-const KEY_PATTERN = /^uploads\/places\/[a-z0-9][a-z0-9-]{0,63}\/[a-f0-9]{32}-(?:800|1600)\.(webp|jpg)$/;
+const KEY_PATTERN = /^uploads\/(?:places|routes)\/[a-z0-9][a-z0-9-]{0,63}\/[a-f0-9]{32}-(?:800|1600)\.(webp|jpg)$/;
 const CONTENT_TYPES = { webp: "image/webp", jpg: "image/jpeg" };
 const FOUND_CACHE = "public, max-age=31536000, immutable";
 

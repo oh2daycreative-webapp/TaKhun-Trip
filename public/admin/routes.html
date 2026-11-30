@@ -11,6 +11,7 @@
   <link rel="stylesheet" href="../css/mobile.css">
   <link rel="stylesheet" href="../css/admin.css">
   <link rel="stylesheet" href="../css/admin-content.css">
+  <link rel="stylesheet" href="../css/admin-places.css">
 </head>
 <body class="admin-body admin-auth-pending" data-admin-page="routes">
   <a class="admin-skip-link" href="#admin-main" data-admin-skip hidden>ข้ามไปยังเนื้อหาหลัก</a>
@@ -94,7 +95,7 @@
                 <label class="content-field">รายละเอียดภาษาอังกฤษ <textarea name="description_en" maxlength="20000"></textarea></label>
                 <label class="content-field">ระยะเวลา <input name="duration" maxlength="20000"></label>
                 <label class="content-field">รูปแบบการเดินทาง <input name="travel_style" maxlength="500"><small>คั่นหลายรูปแบบด้วย | เช่น nature|slow_travel</small></label>
-                <label class="content-field">URL ภาพปก <input name="cover_image_url" type="url" maxlength="2048"></label>
+                <label class="content-field">URL ภาพปก <input name="cover_image_url" type="url" maxlength="2048"><small>รูปปกบนเว็บไซต์ให้อัปโหลดและเลือกในส่วน “รูปภาพที่อัปโหลด” ด้านล่าง (หลังบันทึกเส้นทางครั้งแรก)</small></label>
                 <label class="content-field">ละติจูดจุดโฟกัส <input name="map_focus_lat" type="number" min="-90" max="90" step="any"></label>
                 <label class="content-field">ลองจิจูดจุดโฟกัส <input name="map_focus_lng" type="number" min="-180" max="180" step="any"></label>
                 <label class="content-field admin-routes__checkbox"><input name="is_featured" type="checkbox"> เส้นทางแนะนำ</label>
@@ -108,6 +109,7 @@
             </fieldset>
             <div class="admin-routes__actions"><button class="button" type="submit" data-route-save>บันทึก</button><div data-route-lifecycle></div><button class="button" type="button" data-route-delete>ลบแบบซอฟต์</button><button class="button" type="button" data-route-reconcile hidden>โหลดข้อมูลล่าสุดเพื่อกระทบยอด</button></div>
           </form>
+          <section class="admin-uploads" data-route-uploads hidden aria-busy="false"></section>
         </div>
       </section>
     </main>
@@ -117,6 +119,8 @@
   <script src="js/admin-api.js" defer></script>
   <script src="js/admin-auth.js" defer></script>
   <script src="js/admin-shell.js" defer></script>
+  <script src="js/admin-image-resize.js" defer></script>
+  <script src="js/admin-place-uploads.js" defer></script>
   <script src="js/admin-routes.js" defer></script>
   <script>
     window.addEventListener("DOMContentLoaded", function () {

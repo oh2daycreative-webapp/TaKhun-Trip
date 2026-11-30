@@ -174,6 +174,12 @@
     return get("getPlaceUploads", params, { ...options, timeoutMs: UPLOADS_TIMEOUT_MS });
   }
 
+  // Uploaded route photos (phase 2a task 9): the same two modes as getPlaceUploads, for routes.
+  function getRouteUploads(routeId, options = {}) {
+    const params = routeId ? { route_id: routeId } : {};
+    return get("getRouteUploads", params, { ...options, timeoutMs: UPLOADS_TIMEOUT_MS });
+  }
+
   function getReviews(placeId, params = {}, options = {}) {
     const allowed = { place_id: placeId };
     for (const key of ["page", "page_size"]) if (params?.[key] !== undefined) allowed[key] = params[key];
@@ -211,6 +217,7 @@
     getEventDetail,
     getGallery,
     getPlaceUploads,
+    getRouteUploads,
     getReviews,
     searchAll,
     submitReview,

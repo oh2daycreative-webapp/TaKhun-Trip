@@ -584,3 +584,6 @@
 .search-page :focus-visible{outline:3px solid var(--color-accent);outline-offset:3px}
 /* The hidden attribute must win over the state classes' display:grid (home empty boxes showed next to cards). */
 .loading-state[hidden],.empty-state[hidden],.error-state[hidden]{display:none}
+/* Route detail: uploaded route photos (phase 2a task 9, D32 Q2): simple grid, no lightbox. */
+.route-detail-page .route-detail-page__gallery{display:grid;gap:var(--space-3)}.route-detail-page .route-detail-page__gallery[hidden]{display:none}.route-detail-page .route-gallery-grid{display:grid;grid-template-columns:minmax(0,1fr);gap:var(--space-3)}.route-detail-page .route-gallery__item{margin:0;min-width:0;overflow:hidden;border-radius:var(--radius-md);background:var(--color-primary-light)}.route-detail-page .route-gallery__media{display:block;aspect-ratio:3 / 2}.route-detail-page .route-gallery__image{display:block;width:100%;height:100%;object-fit:cover}
+@media (min-width:768px){.route-detail-page .route-gallery-grid{grid-template-columns:repeat(3,minmax(0,1fr))}}
