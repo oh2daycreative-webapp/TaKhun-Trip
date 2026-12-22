@@ -216,7 +216,7 @@ const cardsEval = (scenario) => `(async () => {
     ok("route detail without MEDIA_ORIGIN: manifest hero, no gallery, 1 call");
 
     const live = await detail({ origin: true, api: "ok", images: "ok", expectUploaded: true });
-    assert.deepEqual(live.seen.api.slice().sort(), ["getPlaceUploads", "getRouteDetail", "getRouteUploads"], "3 calls on route detail (plan §2.8)");
+    assert.deepEqual(live.seen.api.slice().sort(), ["getPlaceUploads", "getRouteDetail", "getRouteUploads", "getSiteImages"], "3 calls on route detail (plan §2.8) + the site logo (D35)");
     assert.deepEqual([live.seen.routeUploads, live.seen.placeUploads], [[R1], [""]], "route detail call (cover + gallery) + place covers for the stops");
     assert.equal(live.heroRuntime, "uploaded");
     assert.deepEqual(live.heroImg, { src: ORIGIN + "/" + cover.key_large, srcset: `${ORIGIN}/${cover.key_small} 800w, ${ORIGIN}/${cover.key_large} 1600w`, alt: "ปกเส้นทาง", complete: true });
@@ -250,7 +250,7 @@ const cardsEval = (scenario) => `(async () => {
     const listToday = await list({ origin: false, api: "ok", images: "ok" });
     assert.deepEqual(listToday.seen.api, ["getRoutes"]);
     const listLive = await list({ origin: true, api: "ok", images: "ok", expectUploaded: true });
-    assert.deepEqual(listLive.seen.api.slice().sort(), ["getRouteUploads", "getRoutes"], "2 calls on routes.html");
+    assert.deepEqual(listLive.seen.api.slice().sort(), ["getRouteUploads", "getRoutes", "getSiteImages"], "2 calls on routes.html + the site logo (D35)");
     assert.deepEqual(listLive.seen.routeUploads, [""], "one covers call, however many cards");
     assert.deepEqual([listLive.byRoute[R1].runtime, listLive.byRoute[R1].img.src, listLive.byRoute[R1].img.alt], ["uploaded", ORIGIN + "/" + cover.key_large, ""], "decorative card stays alt=\"\"");
     for (const id of Object.keys(listToday.byRoute).filter((id) => id !== R1)) assert.equal(listLive.byRoute[id].html, listToday.byRoute[id].html, id + " without an uploaded cover is unchanged");

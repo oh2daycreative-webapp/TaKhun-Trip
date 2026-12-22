@@ -54,7 +54,7 @@
 
     <main class="admin-main" id="admin-main" data-admin-main tabindex="-1" aria-labelledby="page-title">
       <section class="admin-settings" data-admin-content data-admin-settings hidden aria-hidden="true" aria-labelledby="settings-heading">
-        <div class="admin-settings__heading"><div><h2 id="settings-heading">ตั้งค่าเว็บไซต์</h2><p>จัดการข้อมูลสาธารณะ 12 รายการ โดยไม่แตะการตั้งค่าโครงสร้างพื้นฐานหรือข้อมูลลับ</p></div></div>
+        <div class="admin-settings__heading"><div><h2 id="settings-heading">ตั้งค่าเว็บไซต์</h2><p>จัดการข้อมูลสาธารณะ ภาพ Hero และโลโก้ของเว็บ โดยไม่แตะการตั้งค่าโครงสร้างพื้นฐานหรือข้อมูลลับ</p></div></div>
         <p class="admin-settings__status" data-settings-status aria-live="polite" aria-atomic="true">กำลังโหลดการตั้งค่า…</p>
         <button type="button" class="button" data-settings-load-retry>ลองโหลดการตั้งค่าอีกครั้ง</button>
         <p class="admin-settings__status" data-settings-audit hidden aria-live="polite" aria-atomic="true"></p>
@@ -62,7 +62,7 @@
         <form autocomplete="off" class="admin-settings__form" data-settings-form>
           <fieldset><legend>ข้อมูลเว็บไซต์</legend><label>ชื่อเว็บไซต์<input name="site_name" required maxlength="120"></label><label>สโลแกนภาษาไทย<input name="site_slogan_th" required maxlength="300"></label><label>สโลแกนภาษาอังกฤษ<input name="site_slogan_en" maxlength="300"></label><label>ภาษาเริ่มต้น<select name="default_language" required><option value="th">ไทย</option><option value="en">English</option></select><small><code>default_language</code> ยังไม่เปลี่ยนภาษาเริ่มต้นของ public shell</small></label></fieldset>
           <fieldset><legend>ช่องทางติดต่อ</legend><label>อีเมลหลัก<input name="main_email" type="email" maxlength="254"></label><label>โทรศัพท์หลัก<input name="main_phone" type="tel" maxlength="40" placeholder="+66 77 123 456"></label><label>Facebook URL<input name="facebook_url" type="url" maxlength="2048"></label><label>LINE URL<input name="line_url" type="url" maxlength="2048"></label></fieldset>
-          <fieldset><legend>รูปภาพและสถานะการแสดงผล</legend><label>Logo URL<input name="logo_url" type="url" maxlength="2048"><small><code>logo_url</code> ยังไม่ถูกนำไปแสดงบนเว็บสาธารณะ</small></label><label>Hero Image URL<input name="hero_image_url" type="url" maxlength="2048"><small><code>hero_image_url</code> ไม่แทน media asset ของหน้า About ในงานนี้</small></label><label class="admin-settings__check"><input name="reviews_enabled" type="checkbox"> เปิดรีวิว</label><small>ปิด = ซ่อนรีวิวบนหน้าสถานที่และไม่รับรีวิวใหม่ (รายการในเมนูรีวิวยังอยู่)</small><label class="admin-settings__check"><input name="events_enabled" type="checkbox"> เปิดกิจกรรม</label><small><code>events_enabled</code> ยังไม่ควบคุมส่วนกิจกรรมสาธารณะ</small></fieldset>
+          <fieldset><legend>รูปภาพและสถานะการแสดงผล</legend><div class="admin-site-images" data-admin-site-images></div><label class="admin-settings__check"><input name="reviews_enabled" type="checkbox"> เปิดรีวิว</label><small>ปิด = ซ่อนรีวิวบนหน้าสถานที่และไม่รับรีวิวใหม่ (รายการในเมนูรีวิวยังอยู่)</small><label class="admin-settings__check"><input name="events_enabled" type="checkbox"> เปิดกิจกรรม</label><small><code>events_enabled</code> ยังไม่ควบคุมส่วนกิจกรรมสาธารณะ</small></fieldset>
           <div class="admin-settings__actions"><button class="button" type="submit" data-settings-save>บันทึก</button><button class="button" type="button" data-settings-discard>คืนค่าในแบบฟอร์ม</button></div>
         </form>
       </section>
@@ -75,6 +75,8 @@
   <script src="js/admin-auth.js" defer></script>
   <script src="js/admin-shell.js" defer></script>
   <script src="js/admin-media-storage-test.js" defer></script>
+  <script src="js/admin-image-resize.js" defer></script>
+  <script src="js/admin-site-images.js" defer></script>
   <script src="js/admin-settings.js" defer></script>
   <script>
     window.addEventListener("DOMContentLoaded", function () {

@@ -44,6 +44,7 @@ $required = @(
   "public/js/app.js",
   "public/js/content-data.js",
   "public/js/media.js",
+  "public/js/site-images.js",
   "public/js/home.js",
   "public/js/search.js",
   "public/js/gallery.js",
@@ -57,6 +58,7 @@ $required = @(
   "public/admin/js/admin-image-resize.js",
   "public/admin/js/admin-place-uploads.js",
   "public/admin/js/admin-media-storage-test.js",
+  "public/admin/js/admin-site-images.js",
   "public/admin/js/admin-place-edit.js",
   "public/admin/js/admin-gallery.js",
   "public/admin/js/admin-reviews.js",
@@ -223,6 +225,10 @@ if ($LASTEXITCODE -ne 0) { throw "Admin Settings UI verification failed." }
 if ($LASTEXITCODE -ne 0) { throw "Admin Settings native browser verification failed." }
 & node (Join-Path $PSScriptRoot "test-admin-media-storage-test-ui.js")
 if ($LASTEXITCODE -ne 0) { throw "Admin media storage connection test UI verification failed." }
+& node (Join-Path $PSScriptRoot "test-site-images.js")
+if ($LASTEXITCODE -ne 0) { throw "Site images (Hero, logo) service verification failed." }
+& node (Join-Path $PSScriptRoot "test-site-images-browser.js")
+if ($LASTEXITCODE -ne 0) { throw "Site images (Hero, logo) real-path browser verification failed." }
 & node (Join-Path $PSScriptRoot "test-admin-review-service.js")
 if ($LASTEXITCODE -ne 0) { throw "Admin Review service verification failed." }
 & node (Join-Path $PSScriptRoot "test-admin-reviews-api.js")

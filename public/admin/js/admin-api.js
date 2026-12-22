@@ -570,7 +570,7 @@
 
   // Unknown actions receive the longest budget so a new write can never inherit the short read timeout.
   function requestTimeoutMs(action) {
-    if (action === "adminUploadPlaceImage" || action === "adminUploadRouteImage") return UPLOAD_TIMEOUT_MS;
+    if (action === "adminUploadPlaceImage" || action === "adminUploadRouteImage" || action === "adminSetSiteImage") return UPLOAD_TIMEOUT_MS;
     if (SESSION_ACTIONS.includes(action)) return SESSION_TIMEOUT_MS;
     if (typeof action === "string" && (action.startsWith("adminGet") || action === "adminInspectPlaceDependencies")) return READ_TIMEOUT_MS;
     return MUTATION_TIMEOUT_MS;
@@ -1085,7 +1085,8 @@
     adminGetPlaceUploads: ["list", PLACE_UPLOADS], adminUploadPlaceImage: ["upload", PLACE_UPLOADS], adminDeletePlaceUpload: ["delete", PLACE_UPLOADS],
     adminRetryPlaceUploadDeletes: ["pending", PLACE_UPLOADS], adminSavePlaceUploads: ["save", PLACE_UPLOADS], adminTestMediaStorage: ["probe", null],
     adminGetRouteUploads: ["list", ROUTE_UPLOADS], adminUploadRouteImage: ["upload", ROUTE_UPLOADS], adminDeleteRouteUpload: ["delete", ROUTE_UPLOADS],
-    adminRetryRouteUploadDeletes: ["pending", ROUTE_UPLOADS], adminSaveRouteUploads: ["save", ROUTE_UPLOADS]
+    adminRetryRouteUploadDeletes: ["pending", ROUTE_UPLOADS], adminSaveRouteUploads: ["save", ROUTE_UPLOADS],
+    adminGetSiteImages: ["siteList", null], adminSetSiteImage: ["siteSet", null], adminClearSiteImage: ["siteClear", null], adminRetrySiteImageDeletes: ["pending", null]
   });
   const UPLOAD_ACTIONS = Object.freeze(Object.keys(UPLOAD_ACTION_KINDS));
   const UPLOAD_ERROR_CODES = Object.freeze(["VALIDATION_ERROR", "UNAUTHORIZED", "FORBIDDEN", "NOT_FOUND", "CONFLICT", "UPLOAD_DISABLED", "LIMIT_DAILY", "STORAGE_ERROR", "BUSY", "OUTCOME_UNKNOWN", "SERVER_ERROR", "IMAGE_REJECTED"]);
@@ -1128,6 +1129,32 @@
     return Object.freeze(Object.assign({}, value));
   }
 
+  // Site images (D35; server: SiteImageService.gs): one Hero photo and one logo mark, set on the Settings page.
+  const SITE_SLOTS = Object.freeze(["hero", "logo"]);
+  const SITE_EXTENSIONS = Object.freeze({ hero: Object.freeze({ webp: "webp", jpeg: "jpg" }), logo: Object.freeze({ png: "png" }) });
+
+  function safeSiteImage(value, slot) {
+    if (!SITE_SLOTS.includes(slot) || !exactKeys(value, ["upload_id", "slot", "format", "key_large", "key_small", "width_large", "height_large", "width_small", "height_small", "created_at"]) ||
+        value.slot !== slot || typeof value.upload_id !== "string" || !UPLOAD_ID_PATTERN.test(value.upload_id) || !Object.hasOwn(SITE_EXTENSIONS[slot], String(value.format))) return null;
+    const extension = SITE_EXTENSIONS[slot][value.format];
+    const large = new RegExp("^uploads/site/" + slot + "/([a-f0-9]{32})-1600\\." + extension + "$").exec(String(value.key_large));
+    if (!large || value.key_small !== "uploads/site/" + slot + "/" + large[1] + "-800." + extension) return null;
+    if (![value.width_large, value.height_large, value.width_small, value.height_small].every(positiveInteger) || typeof value.created_at !== "string" || value.created_at.length > 40) return null;
+    return Object.freeze(Object.assign({}, value));
+  }
+
+  function siteImageRequest(payload, withFiles) {
+    const keys = withFiles ? ["slot", "format", "large_b64", "small_b64", "expected_id"] : ["slot", "expected_id"];
+    const source = requestObject(payload, keys, keys, false);
+    const idOk = typeof source.expected_id === "string" && UPLOAD_ID_PATTERN.test(source.expected_id) || withFiles && source.expected_id === null;
+    if (!SITE_SLOTS.includes(source.slot) || !idOk) validationError();
+    if (withFiles) {
+      if (!Object.hasOwn(SITE_EXTENSIONS[source.slot], String(source.format))) validationError();
+      for (const key of ["large_b64", "small_b64"]) if (typeof source[key] !== "string" || source[key].length % 4 !== 0 || !BASE64_PATTERN.test(source[key])) validationError();
+    }
+    return Object.fromEntries(keys.map((key) => [key, source[key]]));
+  }
+
   function safeUploadItems(items, ownerId, entity) {
     if (!Array.isArray(items) || items.length > MAX_PLACE_UPLOADS) return null;
     const safe = items.map((entry) => safeUploadItem(entry, ownerId, entity));
@@ -1153,6 +1180,23 @@
       if (duplicate ? data.audit_status !== "not_needed" : !AUDIT_STATUSES.includes(data.audit_status) || typeof data.files_verified !== "boolean") return null;
       const item = safeUploadItem(data.item, ownerId, entity);
       return item && Object.assign({ item, duplicate: data.duplicate, audit_status: data.audit_status }, duplicate ? {} : { files_verified: data.files_verified });
+    }
+    if (kind === "siteList") {
+      if (!exactKeys(data, ["enabled", "can_write", "daily_left", "images", "delete_pending"]) || typeof data.enabled !== "boolean" || typeof data.can_write !== "boolean" ||
+          !nonNegativeInteger(data.daily_left) || !nonNegativeInteger(data.delete_pending) || !exactKeys(data.images, SITE_SLOTS)) return null;
+      const images = Object.fromEntries(SITE_SLOTS.map((slot) => [slot, data.images[slot] === null ? null : safeSiteImage(data.images[slot], slot)]));
+      if (SITE_SLOTS.some((slot) => data.images[slot] !== null && !images[slot])) return null;
+      return { enabled: data.enabled, can_write: data.can_write, daily_left: data.daily_left, images, delete_pending: data.delete_pending };
+    }
+    if (kind === "siteSet") {
+      if (!exactKeys(data, ["item", "duplicate", "audit_status", "old_files_deleted"]) || typeof data.duplicate !== "boolean" || typeof data.old_files_deleted !== "boolean" ||
+          (data.duplicate ? data.audit_status !== "not_needed" : !AUDIT_STATUSES.includes(data.audit_status))) return null;
+      const item = safeSiteImage(data.item, payload && payload.slot);
+      return item && { item, duplicate: data.duplicate, audit_status: data.audit_status, old_files_deleted: data.old_files_deleted };
+    }
+    if (kind === "siteClear") {
+      return exactKeys(data, ["cleared", "audit_status", "old_files_deleted"]) && data.cleared === true && AUDIT_STATUSES.includes(data.audit_status) && typeof data.old_files_deleted === "boolean"
+        ? { cleared: true, audit_status: data.audit_status, old_files_deleted: data.old_files_deleted } : null;
     }
     if (kind === "delete") {
       return exactKeys(data, ["deleted", "file_deleted", "audit_status"]) && data.deleted === true && typeof data.file_deleted === "boolean" && AUDIT_STATUSES.includes(data.audit_status)
@@ -1255,6 +1299,11 @@
 
   function testMediaStorage(token) { return placeRequest("adminTestMediaStorage", token, {}); }
 
+  function getSiteImages(token) { return placeRequest("adminGetSiteImages", token, {}); }
+  function setSiteImage(token, payload) { return placeRequest("adminSetSiteImage", token, siteImageRequest(payload, true)); }
+  function clearSiteImage(token, payload) { return placeRequest("adminClearSiteImage", token, siteImageRequest(payload, false)); }
+  function retrySiteImageDeletes(token) { return placeRequest("adminRetrySiteImageDeletes", token, {}); }
+
   global.TakhunAdminApi = Object.freeze({
     login, validateSession, logout, getDashboard, getPlaces, getPlaceDetail, getPlaceMediaOptions, inspectPlaceDependencies,
     createPlace, savePlaceDraft, publishPlace, unpublishPlace, archivePlace, restorePlace,
@@ -1265,6 +1314,7 @@
     getReviews, getReviewDetail, approveReview, hideReview, replyReview, clearReviewReply, deleteReview,
     getSettings, updateSettings,
     getPlaceUploads, uploadPlaceImage, deletePlaceUpload, retryPlaceUploadDeletes, savePlaceUploads, testMediaStorage,
-    getRouteUploads, uploadRouteImage, deleteRouteUpload, retryRouteUploadDeletes, saveRouteUploads
+    getRouteUploads, uploadRouteImage, deleteRouteUpload, retryRouteUploadDeletes, saveRouteUploads,
+    getSiteImages, setSiteImage, clearSiteImage, retrySiteImageDeletes
   });
 })(window);

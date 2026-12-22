@@ -333,6 +333,82 @@
     }
   }
 
+  // ---- logo (D35) ----
+  // One PNG path for every browser: PNG keeps a transparent background and Safari can encode it. Large = the real
+  // width up to 512 px (narrower steps when the file is too big), small = 160 px.
+  const LOGO = Object.freeze({ MIN_WIDTH: 200, WIDTHS: Object.freeze([512, 384, 256, 200]), SMALL_WIDTH: 160, MAX_LARGE_BYTES: 600 * 1024, MAX_SMALL_BYTES: 150 * 1024 });
+  const LOGO_WIDTH_MESSAGE = "โลโก้ต้องกว้างอย่างน้อย 200 px";
+  const PNG_KEEP = ["IHDR", "PLTE", "tRNS", "sRGB", "gAMA", "cHRM", "iCCP", "sBIT", "IDAT", "IEND"];
+
+  // Keeps only the picture chunks: encoders may add EXIF, text or private chunks (Safari does), which the server refuses.
+  function stripPngMetadata(bytes) {
+    const keep = [bytes.subarray(0, 8)];
+    let offset = 8;
+    while (offset + 12 <= bytes.length) {
+      const end = offset + 12 + be16(bytes, offset) * 65536 + be16(bytes, offset + 2);
+      if (end > bytes.length) throw failure("ENCODE");
+      const type = ascii(bytes, offset + 4, 4);
+      if (PNG_KEEP.indexOf(type) !== -1) keep.push(bytes.subarray(offset, end));
+      offset = end;
+      if (type === "IEND") break;
+    }
+    const result = new Uint8Array(keep.reduce((sum, part) => sum + part.length, 0));
+    let at = 0;
+    keep.forEach((part) => { result.set(part, at); at += part.length; });
+    return result;
+  }
+
+  function checkLogoShape(width, height) {
+    if (width < LOGO.MIN_WIDTH) { const error = failure("WIDTH"); error.message = LOGO_WIDTH_MESSAGE; throw error; }
+    if (height > width * LIMITS.MAX_ASPECT || width > height * LIMITS.MAX_ASPECT) throw failure("ASPECT");
+  }
+
+  async function encodeLogo(source, width, height, maxBytes) {
+    const element = canvas(width, height);
+    try {
+      const context = element.getContext("2d");
+      if (!context) throw failure("ENCODE");
+      context.imageSmoothingEnabled = true;
+      context.imageSmoothingQuality = "high";
+      context.drawImage(source, 0, 0, width, height); // no white fill: transparency stays
+      const blob = await toBlob(element, "image/png");
+      if (!blob || blob.type !== "image/png") throw failure("ENCODE");
+      const bytes = stripPngMetadata(new Uint8Array(await blob.arrayBuffer()));
+      if (bytes.length > maxBytes) throw failure("OUTPUT_SIZE");
+      return { bytes, width, height };
+    } finally {
+      release(element);
+    }
+  }
+
+  async function prepareLogo(file) {
+    if (!file || typeof file.size !== "number" || typeof file.slice !== "function" || !looksLikeImage(file)) throw failure("FILE_TYPE");
+    if (file.size > LIMITS.MAX_SOURCE_BYTES) throw failure("FILE_SIZE");
+    const header = readHeader(new Uint8Array(await file.slice(0, HEADER_BYTES).arrayBuffer()));
+    const heic = header.format === "heic" || HEIC_NAME.test(String(file.name || ""));
+    const known = header.width > 0 && header.height > 0 ? oriented(header) : null;
+    if (known) checkLogoShape(known.width, known.height);
+    let decoded;
+    try { decoded = await decode(file, known); } catch (_decodeError) { throw failure(heic ? "HEIC" : "DECODE"); }
+    try {
+      const shape = known || { width: decoded.width, height: decoded.height };
+      checkLogoShape(shape.width, shape.height);
+      const heightFor = (width) => Math.max(1, Math.round(shape.height * width / shape.width));
+      const small = await encodeLogo(decoded.source, LOGO.SMALL_WIDTH, heightFor(LOGO.SMALL_WIDTH), LOGO.MAX_SMALL_BYTES);
+      const natural = Math.min(LOGO.WIDTHS[0], shape.width);
+      const widths = [natural].concat(LOGO.WIDTHS.filter((width) => width < natural));
+      for (let index = 0; ; index += 1) {
+        try {
+          return { format: "png", large: await encodeLogo(decoded.source, widths[index], heightFor(widths[index]), LOGO.MAX_LARGE_BYTES), small };
+        } catch (error) {
+          if (error.code !== "OUTPUT_SIZE" || index === widths.length - 1) throw error;
+        }
+      }
+    } finally {
+      decoded.close();
+    }
+  }
+
   function toBase64(bytes) {
     let text = "";
     for (let offset = 0; offset < bytes.length; offset += 0x8000) {
@@ -343,9 +419,10 @@
 
   global.TakhunImageResize = Object.freeze({
     prepare,
+    prepareLogo,
     toBase64,
     LIMITS,
     MESSAGES,
-    _internal: Object.freeze({ readHeader, stripJpegMetadata, targets })
+    _internal: Object.freeze({ readHeader, stripJpegMetadata, stripPngMetadata, targets })
   });
 })(typeof window !== "undefined" ? window : globalThis);

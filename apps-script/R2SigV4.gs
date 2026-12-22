@@ -10,9 +10,11 @@ var R2SigV4_ALGORITHM_ = "AWS4-HMAC-SHA256";
 var R2SigV4_EMPTY_SHA256_ = "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855";
 // Place photos: uploads/places/<lower-case place id>/<first 32 hex of the large file's SHA-256>-(800|1600).(webp|jpg).
 // Route photos (phase 2a, D31): the same shape under uploads/routes/<lower-case route id>/.
+// Site images (D35): uploads/site/hero/… (webp, jpg) and uploads/site/logo/… (png), same file names.
 // Health check (T11): uploads/healthcheck/<64 hex>.webp. Nothing else can be written or deleted.
 var R2SigV4_PLACE_KEY_PATTERN_ = /^uploads\/places\/[a-z0-9][a-z0-9-]{0,63}\/[a-f0-9]{32}-(?:800|1600)\.(?:webp|jpg)$/;
 var R2SigV4_ROUTE_KEY_PATTERN_ = /^uploads\/routes\/[a-z0-9][a-z0-9-]{0,63}\/[a-f0-9]{32}-(?:800|1600)\.(?:webp|jpg)$/;
+var R2SigV4_SITE_KEY_PATTERN_ = /^uploads\/site\/(?:hero\/[a-f0-9]{32}-(?:800|1600)\.(?:webp|jpg)|logo\/[a-f0-9]{32}-(?:800|1600)\.png)$/;
 var R2SigV4_HEALTH_KEY_PATTERN_ = /^uploads\/healthcheck\/[a-f0-9]{64}\.webp$/;
 
 // ---- Pure signing functions (tested against the official AWS SigV4 test suite) ----
@@ -123,15 +125,15 @@ function R2SigV4_config_() {
 
 function R2SigV4_assertKey_(key) {
   if (typeof key !== "string" || key.length > 200 ||
-      (!R2SigV4_PLACE_KEY_PATTERN_.test(key) && !R2SigV4_ROUTE_KEY_PATTERN_.test(key) && !R2SigV4_HEALTH_KEY_PATTERN_.test(key))) {
+      (!R2SigV4_PLACE_KEY_PATTERN_.test(key) && !R2SigV4_ROUTE_KEY_PATTERN_.test(key) && !R2SigV4_SITE_KEY_PATTERN_.test(key) && !R2SigV4_HEALTH_KEY_PATTERN_.test(key))) {
     throw new Error("R2_KEY");
   }
 }
 
-// The stored Content-Type always follows the key's extension (the allowlist admits only .webp and .jpg).
+// The stored Content-Type always follows the key's extension (the allowlist admits only .webp, .jpg and, for the logo, .png).
 function R2SigV4_contentTypeForKey_(key) {
   R2SigV4_assertKey_(key);
-  return /\.jpg$/.test(key) ? "image/jpeg" : "image/webp";
+  return /\.jpg$/.test(key) ? "image/jpeg" : /\.png$/.test(key) ? "image/png" : "image/webp";
 }
 
 function R2SigV4_amzDate_(now) {
@@ -182,7 +184,7 @@ function R2SigV4_retryable_(status) {
 
 // "PUT 1600", "DELETE 800", "HEAD health": the step without the key, its hash or anything about the bucket.
 function R2SigV4_step_(method, key) {
-  var size = /-1600\.(?:webp|jpg)$/.test(key) ? "1600" : /-800\.(?:webp|jpg)$/.test(key) ? "800" : "health";
+  var size = /-1600\.(?:webp|jpg|png)$/.test(key) ? "1600" : /-800\.(?:webp|jpg|png)$/.test(key) ? "800" : "health";
   return method + " " + size;
 }
 
