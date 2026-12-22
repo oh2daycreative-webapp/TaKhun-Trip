@@ -134,6 +134,8 @@
 .admin-routes__checkbox input { width: 1.5rem; min-height: 1.5rem; }
 .admin-routes__place-picker > * { flex: 1 1 12rem; }
 .admin-routes__place-picker .button { flex: 0 1 auto; min-height: 44px; }
+[data-route-identity] { display: flex; flex-wrap: wrap; align-items: center; gap: .75rem; }
+[data-route-identity] strong { font-size: 1.15rem; overflow-wrap: anywhere; }
 .admin-routes__stops { display: grid; gap: 1rem; margin-top: 1rem; }
 .admin-routes__stop { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: .75rem; min-width: 0; padding: 1rem; border: 1px solid var(--color-border); border-radius: var(--radius-sm); background: var(--color-surface); }
 .admin-routes__stop h3, .admin-routes__stop > label:first-of-type, .admin-routes__stop-actions { grid-column: 1 / -1; }
