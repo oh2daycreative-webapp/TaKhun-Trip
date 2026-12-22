@@ -22,6 +22,8 @@ function routeRequest_(method, event) {
           return createJsonResponse_(getPlaceUploads_(parameters));
         case "getRouteUploads":
           return createJsonResponse_(getRouteUploads_(parameters));
+        case "getSiteImages":
+          return createJsonResponse_(getSiteImages_(parameters));
         case "getRoutes":
           return createJsonResponse_(getRoutes_(parameters));
         case "getRouteDetail":
@@ -121,6 +123,10 @@ function routeRequest_(method, event) {
         if (action === "adminDeleteRouteUpload") return createJsonResponse_(adminDeleteRouteUpload_(body.token, body.payload));
         if (action === "adminRetryRouteUploadDeletes") return createJsonResponse_(adminRetryRouteUploadDeletes_(body.token, body.payload));
         if (action === "adminSaveRouteUploads") return createJsonResponse_(adminSaveRouteUploads_(body.token, body.payload));
+        if (action === "adminGetSiteImages") return createJsonResponse_(adminGetSiteImages_(body.token, body.payload));
+        if (action === "adminSetSiteImage") return createJsonResponse_(adminSetSiteImage_(body.token, body.payload));
+        if (action === "adminClearSiteImage") return createJsonResponse_(adminClearSiteImage_(body.token, body.payload));
+        if (action === "adminRetrySiteImageDeletes") return createJsonResponse_(adminRetrySiteImageDeletes_(body.token, body.payload));
       }
     }
 

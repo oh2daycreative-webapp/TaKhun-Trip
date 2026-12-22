@@ -180,6 +180,11 @@
     return get("getRouteUploads", params, { ...options, timeoutMs: UPLOADS_TIMEOUT_MS });
   }
 
+  // Hero photo and logo set in Admin > Settings (D35): { hero, logo }, null = the site's own picture.
+  function getSiteImages(options = {}) {
+    return get("getSiteImages", {}, options);
+  }
+
   function getReviews(placeId, params = {}, options = {}) {
     const allowed = { place_id: placeId };
     for (const key of ["page", "page_size"]) if (params?.[key] !== undefined) allowed[key] = params[key];
@@ -218,6 +223,7 @@
     getGallery,
     getPlaceUploads,
     getRouteUploads,
+    getSiteImages,
     getReviews,
     searchAll,
     submitReview,

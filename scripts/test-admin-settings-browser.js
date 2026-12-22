@@ -66,7 +66,7 @@ function fixture(role, width, height) {
         check(window.innerWidth===${width}&&window.innerHeight===${height},"viewport "+window.innerWidth+"x"+window.innerHeight);
         const overflow=Array.from(document.querySelectorAll("*")).filter(node=>node.getBoundingClientRect().right>window.innerWidth+1).map(node=>node.tagName+"."+node.className+":"+Math.round(node.getBoundingClientRect().right)).slice(0,4).join(",");
         check(document.documentElement.scrollWidth<=window.innerWidth,"horizontal overflow "+document.documentElement.scrollWidth+"/"+window.innerWidth+" "+overflow);
-        check(fields.length===12,"expected 12 canonical fields");
+        check(fields.length===10&&!fields.some(field=>["logo_url","hero_image_url"].includes(field.name)),"expected 10 form fields (Hero and logo are set in their own section, D35)");
         check(fields.every(field=>field.disabled===!canWrite),"role write boundary");
         for(const control of document.querySelectorAll("[data-admin-settings] button,[data-admin-settings] input,[data-admin-settings] select,.admin-drawer-toggle,.admin-drawer-close,.admin-nav__link")){
           if(control.disabled||control.hidden||control.offsetParent===null)continue;
