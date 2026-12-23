@@ -27,7 +27,7 @@ const FIELDS = EVENTS
   : ["name_th", "name_en", "category", "producer_name", "related_place_id", "district", "description_th", "description_en", "price_range", "phone", "contact_url", "google_maps_url", "latitude", "longitude", "image_url", "tags", "is_featured", "sort_order"];
 const HEADERS = [K.id, ...FIELDS, "status", "created_at", "updated_at"];
 const ID = (n) => K.prefix + String(n).padStart(3, "0");
-const row = (id, name, status) => HEADERS.map((h) => ({ [K.id]: id, name_th: name, title_th: name, event_type: "festival", event_date: "2099-01-05", location_th: "ลานกิจกรรม", category: "handicraft", description_th: "รายละเอียดสินค้า", related_place_id: "BTK-001", district: "ban_ta_khun", is_featured: id === ID(1), sort_order: 1, status, created_at: "2026-11-28T00:00:00.000Z", updated_at: "2026-11-28T00:00:00.000Z" })[h] ?? "");
+const row = (id, name, status) => HEADERS.map((h) => ({ [K.id]: id, name_th: name, title_th: name, event_type: "festival", event_date: "2099-01-05", location_th: "ลานกิจกรรม", category: "handicraft", description_th: "รายละเอียดสินค้า", related_place_id: "BTK-001", district: "ban_ta_khun", is_featured: id === ID(1), image_url: id === ID(1) ? "https://old.example/photo.jpg" : "", sort_order: 1, status, created_at: "2026-11-28T00:00:00.000Z", updated_at: "2026-11-28T00:00:00.000Z" })[h] ?? "");
 const backend = createBackend({ placeId: "BTK-001", admins: ADMINS, extraSheets: { [K.sheet]: {
   rows: [HEADERS, row(ID(1), "ผ้าทอมือ", "published"), row(ID(2), "น้ำผึ้ง", "published"), row(ID(3), "ของเก่า", "archived"), row(ID(4), "สินค้าร่าง", "draft")],
   formats: { is_featured: "0", latitude: "0.###############", longitude: "0.###############", ...(EVENTS ? {} : { sort_order: "0" }) } } } });
@@ -134,7 +134,7 @@ const server = http.createServer((request, response) => {
         await edit("ผ้าทอมือ");
         await until(`document.querySelector("#content-field-related_place_id").selectedOptions[0].textContent === "เขื่อนรัชชประภา"`);
         const text = await run(`document.querySelector("main").innerText`);
-        assert.doesNotMatch(text, /PROD-001|EVT-001|BTK-001|รหัสสถานที่/); assert.match(text, new RegExp("รูปภาพ" + K.word)); assert.match(text, /สูงสุด 10 รูป/); assert.match(text, /เพิ่มได้อีก 10 รูป/); assert.match(text, /ช่องนี้ไม่แสดงบนเว็บไซต์/);
+        assert.doesNotMatch(text, /PROD-001|EVT-001|BTK-001|รหัสสถานที่/); assert.match(text, new RegExp("รูปภาพ" + K.word)); assert.match(text, /สูงสุด 10 รูป/); assert.match(text, /เพิ่มได้อีก 10 รูป/); assert.doesNotMatch(text, /ลิงก์รูปภาพ|ช่องนี้ไม่แสดงบนเว็บไซต์/); assert.equal(await run(`document.querySelector("#content-field-image_url")`), null, "the unused image link has no input");
         assert.equal(await run(`document.querySelector(".admin-uploads").closest(".admin-content-manager")`), null, "form styles must not reach the photo section");
         assert.doesNotMatch(await run(`document.querySelector(".admin-uploads").textContent`), /รูปปก/);
       });
@@ -145,7 +145,7 @@ const server = http.createServer((request, response) => {
         await until(`sent.includes("update${K.Name}") && document.querySelector("#content-field-${K.nameEn}").disabled === false`); await settle();
         assert.equal(await run(`document.querySelectorAll(".admin-uploads").length`), 1);
         await run(`window.holdAction = ""; release()`); await until(`document.querySelectorAll(".admin-uploads__item").length === 3 && document.querySelector(".admin-uploads").getAttribute("aria-busy") === "false"`);
-        assert.equal(active(ID(1)).length, 3); assert.equal(backend.table(K.sheet).find((r) => r[K.id] === ID(1))[K.nameEn], "Handwoven");
+        assert.equal(active(ID(1)).length, 3); assert.equal(backend.table(K.sheet).find((r) => r[K.id] === ID(1))[K.nameEn], "Handwoven"); assert.equal(backend.table(K.sheet).find((r) => r[K.id] === ID(1)).image_url, "https://old.example/photo.jpg", "a save leaves the old image link as it was");
       });
       await test("no main photo chosen: the site uses the first one", async () => {
         const first = active(ID(1)).find((r) => r.sort_order === "1");

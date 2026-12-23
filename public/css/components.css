@@ -247,7 +247,7 @@
 .planner-template { display: flex; flex-direction: column; align-items: flex-start; padding: 18px; border-radius: 16px; background: var(--color-sand); }
 .planner-template h3 { margin: 0 0 6px; }
 .planner-template p { flex: 1; }
-.planner-plan { position: sticky; top: 94px; overflow: hidden; }
+.planner-plan { position: sticky; top: calc(var(--header-height) + 1rem); overflow: hidden; }
 .planner-plan__heading { display: flex; justify-content: space-between; gap: 12px; padding: 22px; border-bottom: 1px solid #e5e7eb; }
 .planner-stop-list { display: grid; gap: 1px; background: #e5e7eb; }
 .planner-stop { display: grid; grid-template-columns: 34px 1fr; gap: 12px; padding: 18px 22px; background: white; }

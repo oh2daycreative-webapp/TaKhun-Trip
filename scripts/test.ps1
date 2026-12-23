@@ -303,6 +303,8 @@ if ($LASTEXITCODE -ne 0) { throw "Product photos verification failed." }
 if ($LASTEXITCODE -ne 0) { throw "Event photos verification failed." }
 & node (Join-Path $PSScriptRoot "test-gallery-photos-browser.js")
 if ($LASTEXITCODE -ne 0) { throw "Gallery photos verification failed." }
+& node (Join-Path $PSScriptRoot "test-desktop-nav-browser.js")
+if ($LASTEXITCODE -ne 0) { throw "Desktop navigation verification failed." }
 & node (Join-Path $PSScriptRoot "test-admin-content-browser.js")
 if ($LASTEXITCODE -ne 0) { throw "Admin Product/Event native browser verification failed." }
 & node (Join-Path $PSScriptRoot "test-admin-schema.js")

@@ -182,10 +182,10 @@
     editorStatus = statusNode(); append(host, editorStatus);
     editorForm = node("form", undefined, "content-editor"); editorForm.noValidate = true; editorForm.setAttribute("autocomplete", "off"); // F-03: no browser autofill of personal data into content
     const grid = node("div", undefined, "content-grid");
-    for (const field of domain.fields) {
+    for (const field of formFields()) {
       const input = inputFor(field, content), id = "content-field-" + field;
       const wrap = labelled((model.labels[field] || field) + (domain.required.includes(field) ? " *" : ""), input, id);
-      const error = node("p", "", "content-field-error"); error.id = id + "-error"; input.setAttribute("aria-describedby", error.id); if (field === "image_url") append(wrap, node("p", `ช่องนี้ไม่แสดงบนเว็บไซต์ ให้เพิ่มรูปในส่วน “รูปภาพ${PHOTOS[kind].word}” ด้านล่างแทน`, "content-hint")); append(wrap, error); append(grid, wrap); fields[field] = input; fieldErrors[field] = error;
+      const error = node("p", "", "content-field-error"); error.id = id + "-error"; input.setAttribute("aria-describedby", error.id); append(wrap, error); append(grid, wrap); fields[field] = input; fieldErrors[field] = error;
     }
     append(editorForm, grid);
     if (writer() && (!record || ["draft","published","hidden"].includes(record.status))) placePicker(editorForm, turn);
@@ -205,7 +205,9 @@
     append(editorForm, controls); append(host, editorForm); mountUploads(record); syncEditor(); heading.focus();
     if (placesState === "ready") fillPlaces([...places.values()]); else loadPlaces();
   }
-  function readValues() { const values = {}; domain.fields.forEach(f => { values[f] = f === "is_featured" ? fields[f].checked : fields[f].value; }); return values; }
+  // The old image link never reached the site; photos are uploaded instead. It has no input and is not sent, so a stored link stays as it is.
+  function formFields() { return domain.fields.filter(f => f !== "image_url"); }
+  function readValues() { const values = {}; formFields().forEach(f => { values[f] = f === "is_featured" ? fields[f].checked : fields[f].value; }); return values; }
   function syncEditor() {
     const s = controller.state, editable = writer() && (!s.record || ["draft","published","hidden"].includes(s.record.status));
     Object.values(fields).forEach(e => { e.disabled = !editable || s.busy; });
@@ -218,12 +220,12 @@
     let content = null;
     if (values) {
       const checked = model.validate(kind, values); let first;
-      domain.fields.forEach(f => {
+      formFields().forEach(f => {
         const malformedNumber = fields[f].type === "number" && fields[f].validity && fields[f].validity.badInput;
         const error = malformedNumber ? "กรุณากรอกตัวเลขให้ถูกต้อง หรือเว้นว่าง" : checked.errors[f] || "";
         fieldErrors[f].textContent = error; fields[f].setAttribute("aria-invalid", String(!!error)); if(error && !first) first = fields[f];
       });
-      if(first) { editorStatus.textContent = "กรุณาตรวจสอบช่องที่ระบุ"; first.focus(); return; } content = checked.content;
+      if(first) { editorStatus.textContent = "กรุณาตรวจสอบช่องที่ระบุ"; first.focus(); return; } content = checked.content; delete content.image_url;
     } else {
       if(dirty) { editorStatus.textContent = "มีค่าที่ยังไม่บันทึก กรุณาบันทึกหรือโหลดข้อมูลล่าสุดก่อนเปลี่ยนสถานะ"; return; }
       if(!global.confirm(`ยืนยัน${model.actions[next]}รายการนี้? ข้อมูลจะยังคงเก็บไว้ในระบบ`)) return;

@@ -78,8 +78,10 @@ function renderPublicShell() {
     ...PUBLIC_NAVIGATION.primary.slice(0, 1),
     ...PUBLIC_NAVIGATION.secondary.slice(2, 3),
     ...PUBLIC_NAVIGATION.secondary.slice(1, 2),
-    ...PUBLIC_NAVIGATION.primary.slice(1, 3),
-    ...PUBLIC_NAVIGATION.secondary.slice(0, 1)
+    ...PUBLIC_NAVIGATION.secondary.slice(3, 6),
+    ...PUBLIC_NAVIGATION.primary.slice(1, 4),
+    ...PUBLIC_NAVIGATION.secondary.slice(0, 1),
+    ...PUBLIC_NAVIGATION.secondary.slice(6)
   ].map((item) => `<a${activeAttributes(current.primary === item.key || current.secondary === item.key)} href="${item.href}"><span data-i18n="${item.key === "search" ? "search.nav_label" : `nav.${item.key}`}">${item.label}</span></a>`).join("");
   const drawerLinks = PUBLIC_NAVIGATION.secondary.map((item) => {
     const tone = item.tone ? ` drawer-link__icon--${item.tone}` : "";

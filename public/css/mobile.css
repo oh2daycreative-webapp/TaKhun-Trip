@@ -26,6 +26,13 @@
 }
 
 @media (min-width: 900px) {
+  /* Desktop header: logo, trip button and language on the first row, the full menu on the second. */
+  :root { --header-height: 126px; }
+  .site-header__inner { flex-wrap: wrap; align-content: center; row-gap: .4rem; }
+  .site-header .brand { margin-right: auto; }
+  .site-nav { flex: 1 0 100%; order: 1; justify-content: space-between; gap: 0; margin-inline: -.6rem; }
+  .site-nav a { min-height: 44px; padding: .65rem .6rem; font-size: clamp(.8rem, 1.45vw, .92rem); white-space: nowrap; position: relative; }
+  .site-nav a.is-active::after { position: absolute; bottom: .3rem; left: calc(50% - 2.5px); margin: 0; }
   .bottom-nav,.mobile-drawer,.drawer-backdrop,.menu-toggle{display:none!important}
   .page-shell{padding-block:5rem}
 }

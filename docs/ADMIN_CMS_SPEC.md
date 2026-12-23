@@ -1387,3 +1387,7 @@ The backend uses monotonic persisted timestamps, exact revisions, locked cache m
 ### Site images 2026-12-22 (spec D35)
 
 The Settings page no longer edits `logo_url` and `hero_image_url` as text; both keys stay in the 12-key contract unchanged. The home Hero photo and the logo mark are uploaded in their own section (`admin-site-images.js`, `SiteImageService.gs`) and stored as `media_uploads` rows with `entity_type` = `site` and `entity_id` = `hero` or `logo` (one active row each). Files: `uploads/site/hero/<32 hex>-(1600|800).(webp|jpg)` and `uploads/site/logo/<32 hex>-(1600|800).png` (for the logo the suffix means large = up to 512 px and small = 160 px). `super_admin` writes, every admin role reads. Public GET `getSiteImages` returns `{ hero, logo }` (photo or null); admin POST actions: `adminGetSiteImages`, `adminSetSiteImage`, `adminClearSiteImage`, `adminRetrySiteImageDeletes`. `public/js/site-images.js` shows them and falls back to the site's own pictures on any failure. Release order: media Worker, Apps Script, website.
+
+## Image links removed from the admin forms (2026-12-23)
+
+`image_url` (Products, Events) and `cover_image_url` (Routes) no longer have inputs: they were never shown on the site, photos are uploaded instead. The sheet columns, API contracts and stored values are unchanged; a save never alters an old link.
