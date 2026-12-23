@@ -570,7 +570,7 @@
 
   // Unknown actions receive the longest budget so a new write can never inherit the short read timeout.
   function requestTimeoutMs(action) {
-    if (action === "adminUploadPlaceImage" || action === "adminUploadRouteImage" || action === "adminUploadProductImage" || action === "adminUploadEventImage" || action === "adminSetSiteImage") return UPLOAD_TIMEOUT_MS;
+    if (action === "adminUploadPlaceImage" || action === "adminUploadRouteImage" || action === "adminUploadProductImage" || action === "adminUploadEventImage" || action === "adminUploadGalleryImage" || action === "adminSetSiteImage") return UPLOAD_TIMEOUT_MS;
     if (SESSION_ACTIONS.includes(action)) return SESSION_TIMEOUT_MS;
     if (typeof action === "string" && (action.startsWith("adminGet") || action === "adminInspectPlaceDependencies")) return READ_TIMEOUT_MS;
     return MUTATION_TIMEOUT_MS;
@@ -1083,6 +1083,7 @@
   const ROUTE_UPLOADS = Object.freeze({ idKey: "route_id", folder: "routes", limitKey: "per_route", limitCode: "LIMIT_ROUTE", validId: (value) => validContentId(value) });
   const PRODUCT_UPLOADS = Object.freeze({ idKey: "product_id", folder: "products", limitKey: "per_product", limitCode: "LIMIT_PRODUCT", validId: (value) => validContentId(value) }); // D36
   const EVENT_UPLOADS = Object.freeze({ idKey: "event_id", folder: "events", limitKey: "per_event", limitCode: "LIMIT_EVENT", validId: (value) => validContentId(value) }); // D37
+  const GALLERY_UPLOADS = Object.freeze({ idKey: "media_id", folder: "gallery", limitKey: "per_gallery", limitCode: "LIMIT_GALLERY", validId: (value) => validContentId(value) }); // D38
   const UPLOAD_ACTION_KINDS = Object.freeze({
     adminGetPlaceUploads: ["list", PLACE_UPLOADS], adminUploadPlaceImage: ["upload", PLACE_UPLOADS], adminDeletePlaceUpload: ["delete", PLACE_UPLOADS],
     adminRetryPlaceUploadDeletes: ["pending", PLACE_UPLOADS], adminSavePlaceUploads: ["save", PLACE_UPLOADS], adminTestMediaStorage: ["probe", null],
@@ -1092,6 +1093,9 @@
     adminRetryProductUploadDeletes: ["pending", PRODUCT_UPLOADS], adminSaveProductUploads: ["save", PRODUCT_UPLOADS],
     adminGetEventUploads: ["list", EVENT_UPLOADS], adminUploadEventImage: ["upload", EVENT_UPLOADS], adminDeleteEventUpload: ["delete", EVENT_UPLOADS],
     adminRetryEventUploadDeletes: ["pending", EVENT_UPLOADS], adminSaveEventUploads: ["save", EVENT_UPLOADS],
+    adminGetGalleryUploads: ["list", GALLERY_UPLOADS], adminUploadGalleryImage: ["upload", GALLERY_UPLOADS], adminDeleteGalleryUpload: ["delete", GALLERY_UPLOADS],
+    adminRetryGalleryUploadDeletes: ["pending", GALLERY_UPLOADS], adminSaveGalleryUploads: ["save", GALLERY_UPLOADS],
+    adminGetGalleryOverview: ["galleryOverview", GALLERY_UPLOADS], adminReorderGallery: ["galleryOrder", GALLERY_UPLOADS],
     adminGetSiteImages: ["siteList", null], adminSetSiteImage: ["siteSet", null], adminClearSiteImage: ["siteClear", null], adminRetrySiteImageDeletes: ["pending", null]
   });
   const UPLOAD_ACTIONS = Object.freeze(Object.keys(UPLOAD_ACTION_KINDS));
@@ -1121,7 +1125,7 @@
   const positiveInteger = (value) => Number.isSafeInteger(value) && value > 0;
   const caption = (value) => typeof value === "string" && validUnicodeLength(value, 0, 200);
 
-  // Keys must be this item's: uploads/<places|routes|products|events>/<lower-case id>/<32 hex>-1600|800.<webp|jpg>, same stem.
+  // Keys must be this item's: uploads/<places|routes|products|events|gallery>/<lower-case id>/<32 hex>-1600|800.<webp|jpg>, same stem.
   function safeUploadItem(value, ownerId, entity) {
     const keys = ["upload_id", entity.idKey, "sort_order", "is_cover", "format", "key_large", "key_small", "width_large", "height_large", "width_small", "height_small", "caption_th", "caption_en", "created_at"];
     if (typeof ownerId !== "string" || !exactKeys(value, keys) || typeof value.upload_id !== "string" || !UPLOAD_ID_PATTERN.test(value.upload_id) || value[entity.idKey] !== ownerId) return null;
@@ -1186,6 +1190,19 @@
       if (duplicate ? data.audit_status !== "not_needed" : !AUDIT_STATUSES.includes(data.audit_status) || typeof data.files_verified !== "boolean") return null;
       const item = safeUploadItem(data.item, ownerId, entity);
       return item && Object.assign({ item, duplicate: data.duplicate, audit_status: data.audit_status }, duplicate ? {} : { files_verified: data.files_verified });
+    }
+    if (kind === "galleryOverview") {
+      if (!exactKeys(data, ["enabled", "can_write", "daily_left", "galleries", "published"]) || typeof data.enabled !== "boolean" || typeof data.can_write !== "boolean" ||
+          !nonNegativeInteger(data.daily_left) || !Array.isArray(data.galleries) || !Array.isArray(data.published)) return null;
+      const galleries = data.galleries.map((value) => {
+        const cover = exactKeys(value, ["media_id", "count", "cover"]) && entity.validId(value.media_id) && positiveInteger(value.count) ? safeUploadItem(value.cover, value.media_id, entity) : null;
+        return cover && { media_id: value.media_id, count: value.count, cover };
+      });
+      const published = data.published.map((value) => exactKeys(value, ["media_id", "title_th"]) && entity.validId(value.media_id) && typeof value.title_th === "string" ? { media_id: value.media_id, title_th: value.title_th } : null);
+      return galleries.every(Boolean) && published.every(Boolean) ? { enabled: data.enabled, can_write: data.can_write, daily_left: data.daily_left, galleries, published } : null;
+    }
+    if (kind === "galleryOrder") {
+      return exactKeys(data, ["count", "audit_status"]) && data.count === payload.order.length && AUDIT_STATUSES.includes(data.audit_status) ? { count: data.count, audit_status: data.audit_status } : null;
     }
     if (kind === "siteList") {
       if (!exactKeys(data, ["enabled", "can_write", "daily_left", "images", "delete_pending"]) || typeof data.enabled !== "boolean" || typeof data.can_write !== "boolean" ||
@@ -1316,6 +1333,20 @@
 
   function testMediaStorage(token) { return placeRequest("adminTestMediaStorage", token, {}); }
 
+  // Galleries (D38): named sets of photos. The overview has every cover, the photo counts and the published order.
+  function getGalleryOverview(token) { return placeRequest("adminGetGalleryOverview", token, {}); }
+  function getGalleryUploads(token, payload) { return placeRequest("adminGetGalleryUploads", token, ownerOnly(payload, GALLERY_UPLOADS)); }
+  function saveGalleryUploads(token, payload) { return placeRequest("adminSaveGalleryUploads", token, saveUploadsRequest(payload, GALLERY_UPLOADS)); }
+  function uploadGalleryImage(token, payload) { return placeRequest("adminUploadGalleryImage", token, uploadImageRequest(payload, GALLERY_UPLOADS)); }
+  function deleteGalleryUpload(token, payload) { return placeRequest("adminDeleteGalleryUpload", token, deleteUploadRequest(payload, GALLERY_UPLOADS)); }
+  function retryGalleryUploadDeletes(token, payload) { return placeRequest("adminRetryGalleryUploadDeletes", token, ownerOnly(payload, GALLERY_UPLOADS)); }
+  function reorderGallery(token, payload) {
+    const source = requestObject(payload, ["expected", "order"], ["expected", "order"], false);
+    for (const ids of [source.expected, source.order]) if (!Array.isArray(ids) || !ids.length || ids.length > 1000 || !ids.every(validContentId) || new Set(ids).size !== ids.length) validationError();
+    if (source.expected.slice().sort().join() !== source.order.slice().sort().join()) validationError();
+    return placeRequest("adminReorderGallery", token, { expected: source.expected.slice(), order: source.order.slice() });
+  }
+
   function getSiteImages(token) { return placeRequest("adminGetSiteImages", token, {}); }
   function setSiteImage(token, payload) { return placeRequest("adminSetSiteImage", token, siteImageRequest(payload, true)); }
   function clearSiteImage(token, payload) { return placeRequest("adminClearSiteImage", token, siteImageRequest(payload, false)); }
@@ -1334,6 +1365,7 @@
     getRouteUploads, uploadRouteImage, deleteRouteUpload, retryRouteUploadDeletes, saveRouteUploads,
     getProductUploads, uploadProductImage, deleteProductUpload, retryProductUploadDeletes, saveProductUploads,
     getEventUploads, uploadEventImage, deleteEventUpload, retryEventUploadDeletes, saveEventUploads,
+    getGalleryUploads, uploadGalleryImage, deleteGalleryUpload, retryGalleryUploadDeletes, saveGalleryUploads, getGalleryOverview, reorderGallery,
     getSiteImages, setSiteImage, clearSiteImage, retrySiteImageDeletes
   });
 })(window);

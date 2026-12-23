@@ -88,7 +88,7 @@
   const UPLOAD_KEY = /^uploads\/places\/([a-z0-9][a-z0-9-]{0,63})\/([a-f0-9]{32})-(800|1600)\.(webp|jpg)$/;
   const PLACE_ID = /^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/;
   const PHOTO_KEYS = ["caption_en", "caption_th", "format", "height", "height_small", "key_large", "key_small", "width", "width_small"];
-  const NO_UPLOADS = Object.freeze({ covers: new Map(), gallery: new Map() });
+  const NO_UPLOADS = Object.freeze({ covers: new Map(), gallery: new Map(), counts: new Map() });
   let uploadsScope = "";
   const uploadsCache = new Map(); // "" = list mode, place id = detail mode
 
@@ -223,7 +223,8 @@
           if (photo) covers.set(keyOf(id), photo);
         }
       }
-      return Object.freeze({ covers, gallery });
+      const counts = new Map(Object.entries(!scope && data?.counts && typeof data.counts === "object" ? data.counts : {}).filter(([id, count]) => ITEM_ID.test(id) && validDimension(count)).map(([id, count]) => [keyOf(id), count]));
+      return Object.freeze({ covers, gallery, counts });
     }
     function load(scope = "") {
       if (cache.has(scope)) return cache.get(scope);
@@ -236,6 +237,12 @@
     return {
       // The detail page calls this before rendering, so its single call also brings the gallery.
       use(id) { if (!scoped && ITEM_ID.test(String(id || ""))) scoped = String(id); },
+      counts: () => load("").then((data) => data.counts),
+      // Every photo of any one item, its cover first (gallery page: more than one item is opened on the same page).
+      album: (id) => (ITEM_ID.test(String(id || "")) ? load(String(id)) : Promise.resolve(NO_UPLOADS)).then((data) => {
+        const cover = data.covers.get(keyOf(id)), photos = data.gallery.get(keyOf(id)) || [];
+        return cover ? [cover, ...photos.filter((photo) => photo.key_large !== cover.key_large)] : photos;
+      }),
       coverFor: (key) => load(scoped && keyOf(scoped) === key ? scoped : "").then((data) => data.covers.get(key)),
       // Every photo of the scoped item in sort order, and its cover.
       photos: (id) => (scoped && keyOf(scoped) === keyOf(id) ? load(scoped) : Promise.resolve(NO_UPLOADS))
@@ -245,8 +252,12 @@
   const routeLayer = uploadLayer("routes", "route_id", /^route-/, "getRouteUploads");
   const productLayer = uploadLayer("products", "product_id", /^prod-/, "getProductUploads");
   const eventLayer = uploadLayer("events", "event_id", /^event-/, "getEventUploads");
+  const galleryLayer = uploadLayer("gallery", "media_id", /^$/, "getGalleryUploads"); // D38: a gallery has a name and up to 20 photos
   const useRouteUploads = (routeId) => routeLayer.use(routeId);
   const useProductUploads = (productId) => productLayer.use(productId);
+  const loadGalleryUploads = () => { galleryLayer.counts(); }; // the gallery page starts the call early
+  const galleryPhotoCounts = () => galleryLayer.counts(); // Map: lower-case media id -> number of photos
+  const galleryAlbum = (mediaId) => galleryLayer.album(mediaId);
   const useEventUploads = (eventId) => eventLayer.use(eventId);
   // The uploaded photos of one route for its photo grid, in sort order, without the cover.
   const uploadedRouteGallery = (routeId) => routeLayer.photos(routeId).then(({ cover, photos }) => photos.filter((photo) => !cover || photo.key_large !== cover.key_large));
@@ -380,12 +391,13 @@
         });
       });
     }
-    // Uploaded cover of a route or main photo of a product or event (cards, detail hero, home and search): same swap as places.
+    // Uploaded cover of a route, main photo of a product or event, or photo of a gallery item (cards, detail hero, home and search): same swap as places.
     const routeMatch = options.type === "route" && role === "card" ? /^route-(.+)-cover$/.exec(String(options.mediaId || "")) : null;
     const productMatch = options.type === "product" && role === "product" ? /^product-(.+)-cover$/.exec(String(options.mediaId || "")) : null;
     const eventMatch = options.type === "event" ? /^event-(.+)-cover$/.exec(String(options.mediaId || "")) : null;
-    if (routeMatch || productMatch || eventMatch) {
-      (routeMatch ? routeLayer.coverFor(routeMatch[1]) : productMatch ? productLayer.coverFor(productMatch[1]) : eventLayer.coverFor(eventMatch[1])).then((photo) => {
+    const galleryMatch = options.type === "gallery" && options.mediaId ? [null, String(options.mediaId)] : null;
+    if (routeMatch || productMatch || eventMatch || galleryMatch) {
+      (routeMatch ? routeLayer.coverFor(routeMatch[1]) : productMatch ? productLayer.coverFor(productMatch[1]) : eventMatch ? eventLayer.coverFor(eventMatch[1]) : galleryLayer.coverFor(galleryMatch[1])).then((photo) => {
         if (!photo || mount._takhunMediaGeneration !== generation) return;
         whenNear(mount, options, () => {
           if (mount._takhunMediaGeneration !== generation) return;
@@ -441,5 +453,5 @@
   }
 
   global.TakhunMedia = Object.freeze({ mediaIdFor, placeholderPath, isLocalGeneratedPath, isLocalPlaceholderPath, normalizeManifest, loadManifest, pictureModel, pictureModelForEntityRole, renderImage,
-    usePlaceUploads, uploadedGallery, renderUploadedImage, useRouteUploads, uploadedRouteGallery, useProductUploads, uploadedProductPhotos, useEventUploads, uploadedEventPhotos, renderPhotoRow });
+    usePlaceUploads, uploadedGallery, renderUploadedImage, useRouteUploads, uploadedRouteGallery, useProductUploads, uploadedProductPhotos, useEventUploads, uploadedEventPhotos, loadGalleryUploads, galleryPhotoCounts, galleryAlbum, renderPhotoRow });
 })(window);

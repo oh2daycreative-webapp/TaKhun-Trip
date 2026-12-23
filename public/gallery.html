@@ -21,9 +21,9 @@
     </header>
 
     <form class="gallery-page__filters" data-gallery-filters aria-label="ตัวกรองแกลเลอรี" data-i18n-attr="aria-label:gallery.filters">
-      <label><span data-i18n="gallery.category">หมวดหมู่</span><select data-gallery-filter="category"><option value="" data-i18n="gallery.all_media">ทั้งหมด</option><option value="dam_lake" data-i18n="gallery.categories.dam_lake">เขื่อนและทะเลสาบ</option><option value="mountain_nature" data-i18n="gallery.categories.mountain_nature">ขุนเขาและธรรมชาติ</option><option value="community_life" data-i18n="gallery.categories.community_life">ชุมชนและวิถีชีวิต</option><option value="food_fruit" data-i18n="gallery.categories.food_fruit">อาหารและผลไม้</option><option value="activity_tradition" data-i18n="gallery.categories.activity_tradition">กิจกรรมและงานประเพณี</option></select></label>
+      <label><span data-i18n="gallery.category">หมวดหมู่</span><select data-gallery-filter="category"><option value="" data-i18n="gallery.all_categories">ทุกหมวดหมู่</option><option value="dam_lake" data-i18n="gallery.categories.dam_lake">เขื่อนและทะเลสาบ</option><option value="mountain_nature" data-i18n="gallery.categories.mountain_nature">ขุนเขาและธรรมชาติ</option><option value="community_life" data-i18n="gallery.categories.community_life">ชุมชนและวิถีชีวิต</option><option value="food_fruit" data-i18n="gallery.categories.food_fruit">อาหารและผลไม้</option><option value="activity_tradition" data-i18n="gallery.categories.activity_tradition">กิจกรรมและงานประเพณี</option></select></label>
       <label><span data-i18n="gallery.media_type">ประเภทสื่อ</span><select data-gallery-filter="media_type"><option value="" data-i18n="gallery.all_media">สื่อทั้งหมด</option><option value="image" data-i18n="gallery.images">รูปภาพ</option><option value="video" data-i18n="gallery.videos">วิดีโอ</option></select></label>
-      <label><span data-i18n="gallery.related_place">สถานที่เกี่ยวข้อง</span><input type="text" maxlength="64" data-gallery-filter="related_place_id" data-i18n-attr="placeholder:gallery.related_place_placeholder" placeholder="เช่น BTK-001"></label>
+      <label><span data-i18n="gallery.related_place">สถานที่เกี่ยวข้อง</span><select data-gallery-filter="related_place_id"><option value="" data-i18n="gallery.all_places">ทุกสถานที่</option></select></label>
       <button class="button button--ghost" type="button" data-gallery-clear data-i18n="gallery.clear_filters">ล้างตัวกรอง</button>
     </form>
 
@@ -44,7 +44,9 @@
     <div class="gallery-viewer__panel">
       <div class="gallery-viewer__heading"><h2 id="gallery-viewer-title" data-gallery-viewer-title></h2><button class="gallery-viewer__close" type="button" data-gallery-viewer-close aria-label="ปิดตัวแสดงสื่อ" data-i18n-attr="aria-label:gallery.close_viewer">×</button></div>
       <div class="gallery-viewer__media" data-gallery-viewer-media></div>
+      <div class="gallery-viewer__thumbs" data-gallery-viewer-thumbs role="group" aria-label="เลือกภาพ" data-i18n-attr="aria-label:gallery.choose_photo" hidden></div>
       <p class="gallery-viewer__caption" data-gallery-viewer-caption></p>
+      <p class="gallery-viewer__caption" data-gallery-viewer-count role="status" aria-live="polite"></p>
       <div class="gallery-viewer__nav"><button type="button" class="button button--ghost" data-gallery-previous data-i18n="gallery.previous">ก่อนหน้า</button><button type="button" class="button button--ghost" data-gallery-next data-i18n="gallery.next">ถัดไป</button></div>
     </div>
   </div>

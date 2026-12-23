@@ -57,6 +57,8 @@ function load(options = {}) {
     readSheetObjects_: name => name === "gallery" ? data : [],
     ApprovedMediaService_read_: () => ({ version: 1, items: options.manifest || [manifestItem("gallery-dam-lake-001"), manifestItem("place-wrong", { entity_type: "place", role: "gallery" }), manifestItem("gallery-cover", { role: "cover" })] }),
     ApprovedMediaService_projection_: item => ({ media_id: item.media_id, entity_type: item.entity_type, entity_id: item.entity_id, role: item.role, alt_th: item.alt_th, alt_en: item.alt_en, fallback: item.fallback, outputs: item.outputs.map(output => ({ ...output })) }),
+    MediaUploadPublicService_invalidateUnderLock_: () => { calls.photoInvalidations = (calls.photoInvalidations || 0) + 1; },
+    MediaUploadService_hasGalleryPhoto_: id => (options.uploaded || []).includes(id),
     LockService: { getScriptLock() { return lock; } },
     SpreadsheetApp: { flush() { calls.flushes += 1; if (options.flushFailure) throw new Error("FLUSH_FAILURE"); } },
     Utilities: { getUuid() { uuidCounter += 1; return options.forcedUuid || `11111111-1111-4111-8111-${String(uuidCounter).padStart(12, "0")}`; } }
@@ -207,6 +209,18 @@ test("Gallery publishing requires canonical category complete content and curren
     const bad = load({ rows: [row], manifest: [manifestItem(row.media_id)] });
     assert.equal(plain(bad.context.updateGalleryItem_("TOKEN", { media_id: row.media_id, expected_revision: bad.context.AdminGalleryService_revision_(row), status: "published" })).error.code, "VALIDATION_ERROR");
   }
+});
+
+test("Gallery items with an uploaded photo (D38) need no manifest entry; without a photo they cannot be published", () => {
+  const id = "gal-0a1b2c3d-1111-4111-8111-0a1b2c3d4e5f";
+  const payload = { media_id: id, title_th: "ภาพ", title_en: "", category: "dam_lake", related_place_id: "", caption_th: "", caption_en: "", credit: "", sort_order: "" };
+  const publish = h => plain(h.context.updateGalleryItem_("TOKEN", { media_id: id, expected_revision: h.context.AdminGalleryService_revision_(h.data[0]), status: "published" }));
+  const empty = load({ rows: [], manifest: [] });
+  assert.equal(plain(empty.context.createGalleryItem_("TOKEN", payload)).data.status, "draft");
+  assert.equal(publish(empty).error.code, "VALIDATION_ERROR"); assert.equal(empty.data[0].status, "draft");
+  const ready = load({ rows: [], manifest: [], uploaded: [id] });
+  ready.context.createGalleryItem_("TOKEN", payload); assert.equal(publish(ready).ok, true); assert.equal(ready.calls.photoInvalidations, 2);
+  for (const bad of ["gal-1", id + "0", "gal-0A1b2c3d-1111-4111-8111-0a1b2c3d4e5f"]) assert.equal(plain(load({ rows: [], manifest: [] }).context.createGalleryItem_("TOKEN", { ...payload, media_id: bad })).error.code, "VALIDATION_ERROR");
 });
 
 test("Gallery write uncertainty is non-retryable while audit-only failure is verified success", () => {
