@@ -5,7 +5,7 @@ document.documentElement.classList.add("js");
 const PUBLIC_NAVIGATION = Object.freeze({
   primary: [
     { key: "home", label: "หน้าแรก", href: "index.html", icon: "home" },
-    { key: "map", label: "แผนที่", href: "map.html", icon: "map" },
+    { key: "map", label: "แผนที่", href: "map.html", icon: "map", tone: "blue" },
     { key: "plan", label: "วางแผน", href: "trip-planner.html", icon: "plan" },
     { key: "saved", label: "บันทึกไว้", href: "favorites.html", icon: "saved" }
   ],
@@ -74,15 +74,15 @@ function renderPublicShell() {
   const mount = document.querySelector("[data-public-shell]");
   if (!mount) return;
   const current = resolvePublicNavigation(mount.dataset.page || window.location.pathname);
+  // Desktop: coloured icon tabs. Search, saved places and the planner have their own controls on the first row.
   const desktopLinks = [
     ...PUBLIC_NAVIGATION.primary.slice(0, 1),
     ...PUBLIC_NAVIGATION.secondary.slice(2, 3),
     ...PUBLIC_NAVIGATION.secondary.slice(1, 2),
-    ...PUBLIC_NAVIGATION.secondary.slice(3, 6),
-    ...PUBLIC_NAVIGATION.primary.slice(1, 4),
-    ...PUBLIC_NAVIGATION.secondary.slice(0, 1),
-    ...PUBLIC_NAVIGATION.secondary.slice(6)
-  ].map((item) => `<a${activeAttributes(current.primary === item.key || current.secondary === item.key)} href="${item.href}"><span data-i18n="${item.key === "search" ? "search.nav_label" : `nav.${item.key}`}">${item.label}</span></a>`).join("");
+    ...PUBLIC_NAVIGATION.primary.slice(1, 2),
+    ...PUBLIC_NAVIGATION.secondary.slice(3)
+  ].map((item) => `<a${activeAttributes(current.primary === item.key || current.secondary === item.key)} href="${item.href}"><span class="site-nav__icon site-nav__icon--${item.tone || "green"}">${shellSvg(item.icon)}</span><span data-i18n="nav.${item.key}">${item.label}</span></a>`).join("");
+  const savedCurrent = current.primary === "saved" ? ' aria-current="page"' : "";
   const drawerLinks = PUBLIC_NAVIGATION.secondary.map((item) => {
     const tone = item.tone ? ` drawer-link__icon--${item.tone}` : "";
     return `<a${activeAttributes(current.secondary === item.key)} href="${item.href}"><span class="drawer-link__icon${tone}">${shellSvg(item.icon)}</span><span><span data-i18n="${item.key === "search" ? "search.nav_label" : `nav.${item.key}`}">${item.label}</span><small data-i18n="nav_detail.${item.key}">${item.detail}</small></span></a>`;
@@ -93,10 +93,12 @@ function renderPublicShell() {
     <header class="site-header" data-site-header>
       <div class="site-header__inner">
         <a class="brand" href="index.html" aria-label="Takhun Trip หน้าแรก" data-i18n-attr="aria-label:shell.brand_home"><span class="brand__mark" aria-hidden="true"><svg viewBox="0 0 48 48"><path d="M7 31 18 15l7 10 5-7 11 13H7Z"/><path d="M7 34c7-4 13 4 20 0s10-1 14 1"/></svg></span><span class="brand__text"><strong>Takhun Trip</strong><small data-i18n="shell.location">บ้านตาขุน · สุราษฎร์ธานี</small></span></a>
-        <nav class="site-nav" aria-label="เมนูหลัก" data-i18n-attr="aria-label:shell.primary_menu">${desktopLinks}</nav>
-        <a class="button button--compact site-header__cta" href="trip-planner.html" data-i18n="actions.create_trip">สร้างทริปของคุณ</a>
+        <form class="site-search" method="get" action="search.html" role="search"><button class="site-search__submit" type="submit" aria-label="ค้นหา" data-i18n-attr="aria-label:search.nav_label">${shellSvg("search")}</button><label class="visually-hidden" for="site-search-input" data-i18n="search.label">คำค้นหา</label><input id="site-search-input" name="q" type="search" autocomplete="off" maxlength="200" placeholder="ค้นหาสถานที่ เส้นทาง กิจกรรม…" data-i18n-attr="placeholder:shell.search_placeholder"></form>
+        <a class="site-header__saved" href="favorites.html" title="บันทึกไว้" data-i18n-attr="title:nav.saved"${savedCurrent}>${shellSvg("saved")}<span class="visually-hidden" data-i18n="nav.saved">บันทึกไว้</span></a>
+        <a class="button button--compact site-header__cta" href="trip-planner.html"${current.primary === "plan" ? ' aria-current="page"' : ""} data-i18n="actions.create_trip">สร้างทริปของคุณ</a>
         <div class="language-switcher header-language-switcher" role="group" aria-label="เลือกภาษา" data-i18n-attr="aria-label:shell.language_group"><button class="language-switcher__btn" type="button" data-lang="th" aria-label="ภาษาไทย" data-i18n-attr="aria-label:shell.thai" aria-pressed="true">TH</button><button class="language-switcher__btn" type="button" data-lang="en" aria-label="English" data-i18n-attr="aria-label:shell.english" aria-pressed="false">EN</button></div>
         <button class="menu-toggle" type="button" aria-label="เปิดเมนูเพิ่มเติม" data-i18n-attr="aria-label:shell.open_menu" aria-controls="mobile-menu" aria-expanded="false"><span></span><span></span><span></span></button>
+        <nav class="site-nav" aria-label="เมนูหลัก" data-i18n-attr="aria-label:shell.primary_menu">${desktopLinks}</nav>
       </div>
     </header>
     <div class="drawer-backdrop" data-menu-backdrop hidden></div>
