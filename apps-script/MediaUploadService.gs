@@ -769,8 +769,7 @@ function adminGetGalleryOverview_(token, payload) {
     gallery.rows.forEach(function (row) {
       var photos = MediaUploadService_sortedActive_(table, row.values.media_id, entity);
       if (!photos.length) return;
-      var cover = photos.filter(function (entry) { return entry.values.is_cover === "true"; })[0] || photos[0];
-      galleries.push({ media_id: row.values.media_id, count: photos.length, cover: MediaUploadService_item_(cover.values, entity) });
+      galleries.push({ media_id: row.values.media_id, count: photos.length, cover: MediaUploadService_item_(photos[0].values, entity) }); // the first photo is the cover
     });
     return {
       enabled: settings.enabled,

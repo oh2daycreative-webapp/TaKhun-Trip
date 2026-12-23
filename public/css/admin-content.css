@@ -61,6 +61,16 @@
 .admin-gallery__new-list:empty { display: none; }
 .admin-gallery__new { display: grid; align-content: start; justify-items: start; gap: .5rem; min-width: 0; padding: .75rem; border: 1px solid var(--color-border); border-radius: .75rem; background: #fff; }
 .admin-gallery__new .admin-gallery__thumb { width: 100%; margin: 0; }
+.admin-gallery__new.is-cover { border: 2px solid var(--color-primary); }
+.admin-gallery__new.is-cover .admin-gallery__new-number { color: var(--color-primary-dark); }
+.admin-gallery__new.is-dragging { position: relative; z-index: 2; opacity: .85; pointer-events: none; box-shadow: 0 .75rem 2rem rgba(6, 78, 59, .3); }
+.admin-gallery__new.is-target { outline: 3px dashed var(--color-primary); outline-offset: 3px; }
+.admin-gallery__handle { position: absolute; top: 0; right: 0; display: grid; place-items: center; width: 44px; height: 44px; border-radius: 0 .5rem 0 .5rem; background: rgba(6, 78, 59, .85); color: #fff; font-weight: 700; cursor: grab; touch-action: none; user-select: none; }
+.admin-gallery__new-tools { display: flex; gap: .5rem; }
+.admin-gallery__new-tools .button { min-width: 44px; padding-inline: .5rem; }
+.admin-gallery__new > .button { padding-inline: .5rem; white-space: nowrap; }
+@media (min-width: 48rem) { .admin-gallery__new-list { grid-template-columns: repeat(auto-fill, minmax(11rem, 1fr)); } }
+.admin-uploads__cover-badge { color: var(--color-primary-dark); }
 .admin-gallery__new-name input { font-weight: 700; }
 .admin-gallery__add input[aria-invalid="true"] { border-color: #9b1430; }
 .admin-gallery__thumb { position: relative; }

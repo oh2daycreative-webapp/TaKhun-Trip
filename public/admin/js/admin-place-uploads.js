@@ -99,7 +99,7 @@
     list: "getGalleryUploads", upload: "uploadGalleryImage", remove: "deleteGalleryUpload", retry: "retryGalleryUploadDeletes", save: "saveGalleryUploads",
     keyPattern: /^uploads\/gallery\/[a-z0-9][a-z0-9-]{0,63}\/[a-f0-9]{32}-(?:800|1600)\.(?:webp|jpg)$/,
     closedNotice: "แกลเลอรีนี้เก็บถาวรหรือถูกลบแล้ว อัปโหลดและแก้ลำดับไม่ได้ แต่ลบรูปได้", roomFull: "เกินจำนวนสูงสุด 20 รูปต่อแกลเลอรี",
-    title: "รูปในแกลเลอรี", max: 20, cover: "รูปหลัก", noCover: "ไม่เลือกรูปหลัก (เว็บใช้รูปลำดับแรก)"
+    title: "รูปในแกลเลอรี", max: 20, coverIsFirst: true // the first photo is always the cover, so there is nothing to choose
   });
 
   function make(tag, className, text) {
@@ -161,6 +161,7 @@
     const ownerId = options[kind.option];
     const MESSAGES = kind.messages;
     const COVER = kind.cover || "รูปปก";
+    const ORDER_WORDS = kind.coverIsFirst ? "ลำดับและคำบรรยาย" : `ลำดับ ${COVER} และคำบรรยาย`;
     const owner = (extra) => Object.assign({ [kind.idKey]: ownerId }, extra || {});
     const failText = (error) => errorMessage(error, MESSAGES);
     const logError = (step, error) => logErrorFor(step, error, kind.log);
@@ -230,15 +231,15 @@
     list.setAttribute("aria-label", "รูปที่อัปโหลด ตามลำดับที่แสดงบนเว็บ");
     const empty = make("p", "admin-uploads__empty", "ยังไม่มีรูปที่อัปโหลด");
     const saveBar = make("div", "admin-uploads__savebar"); saveBar.hidden = true;
-    const saveButton = button(`บันทึกลำดับ ${COVER} และคำบรรยาย`, "admin-uploads__save");
+    const saveButton = button("บันทึก" + ORDER_WORDS, "admin-uploads__save");
     const discardButton = button("ยกเลิกการแก้ไข", "admin-uploads__discard");
-    saveBar.append(make("p", "", `มีการแก้ไขลำดับ ${COVER} หรือคำบรรยายที่ยังไม่บันทึก (อัปโหลดและลบได้หลังบันทึกหรือยกเลิก)`), saveButton, discardButton);
+    saveBar.append(make("p", "", `มีการแก้ไข${ORDER_WORDS}ที่ยังไม่บันทึก (อัปโหลดและลบได้หลังบันทึกหรือยกเลิก)`), saveButton, discardButton);
     root.append(title, help, notice, readErrorBox, uploadBox, status, alert, queueList, recheckBox, pendingBox, conflictBox, noCover, list, empty, saveBar);
 
     // ---- model helpers ----
     const serverIds = () => state.items.map((item) => item.upload_id);
     const byId = (id) => state.items.find((item) => item.upload_id === id);
-    const serverCover = () => { const cover = state.items.find((item) => item.is_cover); return cover ? cover.upload_id : null; };
+    const serverCover = () => { if (kind.coverIsFirst) return null; const cover = state.items.find((item) => item.is_cover); return cover ? cover.upload_id : null; };
     function resetLocal() {
       state.order = serverIds();
       state.cover = serverCover();
@@ -318,7 +319,7 @@
       saveBar.hidden = !isDirty || state.conflict;
       saveButton.disabled = busy || !canEdit();
       discardButton.disabled = busy;
-      noCover.hidden = !state.loaded || state.items.length === 0;
+      noCover.hidden = kind.coverIsFirst === true || !state.loaded || state.items.length === 0;
       noCoverInput.checked = state.cover === null;
       noCoverInput.disabled = busy || !canEdit();
       list.querySelectorAll("button, input").forEach((control) => {
@@ -348,11 +349,18 @@
           figure.append(make("div", "admin-uploads__thumb admin-uploads__thumb--none", "ไม่มีตัวอย่างรูป"));
         }
         figure.append(make("figcaption", "", `รูปที่ ${number} · ${item.width_large}×${item.height_large} · ${item.format === "jpeg" ? "JPEG" : "WebP"}`));
-        const coverLabel = make("label", "admin-uploads__cover");
+        const coverLabel = make(kind.coverIsFirst ? "div" : "label", "admin-uploads__cover");
         const coverInput = make("input");
+        let toFront = null;
         coverInput.type = "radio"; coverInput.name = "admin-uploads-cover"; coverInput.value = id; coverInput.checked = state.cover === id;
         coverInput.dataset.role = "cover";
-        coverLabel.append(coverInput, make("span", "", ` ใช้เป็น${COVER}`));
+        if (!kind.coverIsFirst) coverLabel.append(coverInput, make("span", "", ` ใช้เป็น${COVER}`));
+        else if (index === 0) coverLabel.append(make("strong", "admin-uploads__cover-badge", "★ หน้าปก"));
+        else {
+          toFront = button("ตั้งเป็นหน้าปก", "button--secondary", `ตั้งรูปที่ ${number} เป็นหน้าปก`); toFront.dataset.role = "front";
+          toFront.addEventListener("click", () => move(id, -index, "down"));
+          coverLabel.append(toFront);
+        }
         const fields = make("div", "admin-uploads__captions");
         for (const [lang, labelText] of [["th", "คำบรรยาย (ไทย)"], ["en", "Caption (English)"]]) {
           const label = make("label", "", labelText);
@@ -477,14 +485,14 @@
       try {
         const intended = { order: state.order.slice(), cover: state.cover, captions };
         expectSave = {
-          done: RECHECK_DONE.save.replace("รูปปก", COVER),
+          done: `ตรวจแล้ว: บันทึก${ORDER_WORDS}สำเร็จ`,
           seen: () => serverIds().join(",") === intended.order.join(",") && serverCover() === intended.cover &&
             state.items.every((item) => intended.captions[item.upload_id] && intended.captions[item.upload_id].th === item.caption_th && intended.captions[item.upload_id].en === item.caption_en)
         };
         const result = await api[kind.save](token, owner({ expected_ids: serverIds(), order: state.order.slice(), cover_id: state.cover, captions }));
         state.items = result.items.slice().sort((a, b) => a.sort_order - b.sort_order);
         resetLocal();
-        say(`บันทึกลำดับ ${COVER} และคำบรรยายแล้ว`, "ok");
+        say(`บันทึก${ORDER_WORDS}แล้ว`, "ok");
         if (result.audit_status === "unconfirmed") warn(AUDIT_WARNING);
         state.busy = false; render();
       } catch (error) {

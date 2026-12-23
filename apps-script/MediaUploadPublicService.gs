@@ -28,7 +28,7 @@ var MediaUploadPublicService_PLACES_ = { type: "place", sheet: "places", idColum
 var MediaUploadPublicService_ROUTES_ = { type: "route", sheet: "routes", idColumn: "route_id", folder: "routes", idKey: "route_id", scope: "route:" };
 var MediaUploadPublicService_PRODUCTS_ = { type: "product", sheet: "products", idColumn: "product_id", folder: "products", idKey: "product_id", scope: "product:", firstIsCover: true };
 var MediaUploadPublicService_EVENTS_ = { type: "event", sheet: "events", idColumn: "event_id", folder: "events", idKey: "event_id", scope: "event:", firstIsCover: true };
-var MediaUploadPublicService_GALLERY_ = { type: "gallery", sheet: "gallery", idColumn: "media_id", folder: "gallery", idKey: "media_id", scope: "gallery:", firstIsCover: true, withCounts: true };
+var MediaUploadPublicService_GALLERY_ = { type: "gallery", sheet: "gallery", idColumn: "media_id", folder: "gallery", idKey: "media_id", scope: "gallery:", coverIsFirst: true, withCounts: true };
 
 function MediaUploadPublicService_cacheKey_(scope) {
   var cache = CacheService.getScriptCache();
@@ -94,6 +94,7 @@ function MediaUploadPublicService_load_(kind) {
 }
 
 function MediaUploadPublicService_cover_(rows, kind) {
+  if (kind.coverIsFirst) return rows[0]; // D38: the first photo is always the cover
   return rows.filter(function (entry) { return entry.values.is_cover === "true"; })[0] || (kind.firstIsCover ? rows[0] : undefined);
 }
 

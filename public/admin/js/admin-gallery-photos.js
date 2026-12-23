@@ -175,7 +175,7 @@
       grid.append(field("หมวดหมู่ *", f.category), field("สถานที่เกี่ยวข้อง", f.place), field("คำอธิบาย", f.about), field("เครดิต", f.credit));
       const name = field("ชื่อแกลเลอรี *", f.name); name.classList.add("admin-gallery__new-name");
       about.append(make("legend", "", "แกลเลอรีนี้เกี่ยวกับอะไร"), name, make("p", "content-hint", "เช่น บรรยากาศตลาดคลองแสง หรือ งานลอยกระทง 2569 ใช้ชื่อนี้กับทุกรูปในแกลเลอรี"), grid);
-      photos.append(make("legend", "", "รูปภาพ"), make("p", "", "สูงสุด " + MAX + " รูป กว้างอย่างน้อย 1000 px ไฟล์ไม่เกิน 20 MB ใช้เฉพาะรูปที่ถ่ายเองหรือได้รับอนุญาต รูปแรกเป็นรูปหลัก เปลี่ยนได้ภายหลัง"), f.pick.label, f.quota, f.list);
+      photos.append(make("legend", "", "รูปภาพ"), make("p", "", "สูงสุด " + MAX + " รูป กว้างอย่างน้อย 1000 px ไฟล์ไม่เกิน 20 MB ใช้เฉพาะรูปที่ถ่ายเองหรือได้รับอนุญาต รูปแรกเป็นหน้าปกของแกลเลอรี ลากที่ ⋮⋮ หรือกดลูกศรเพื่อเลื่อนลำดับ"), f.pick.label, f.quota, f.list);
       actions.append(f.draft, f.publish);
       nodes.addView.replaceChildren(head, about, photos, f.result.node, actions);
       return f;
@@ -194,7 +194,15 @@
       f.draft.textContent = made ? "ลองใหม่ (ฉบับร่าง)" : "บันทึกฉบับร่าง";
       f.publish.textContent = made ? "ลองใหม่ (เผยแพร่)" : "บันทึกและเผยแพร่";
       f.quota.textContent = !data ? "โหลดข้อมูลรูปไม่สำเร็จ กรุณากลับรายการแล้วลองใหม่" : !data.enabled ? MESSAGES.UPLOAD_DISABLED : "เลือกแล้ว " + rows.length + " รูป · วันนี้อัปโหลดได้อีก " + data.daily_left + " รูป (นับรวมทุกเมนู)";
-      rows.forEach((row) => { row.remove.disabled = !open; row.remove.hidden = row.uploaded; });
+      rows.forEach((row, index) => {
+        row.remove.disabled = !open; row.remove.hidden = row.uploaded;
+        row.number.textContent = index === 0 ? "★ หน้าปก" : "รูปที่ " + (index + 1);
+        row.node.classList.toggle("is-cover", index === 0);
+        row.front.hidden = index === 0; row.front.disabled = !open;
+        row.back.disabled = !open || index === 0; row.next.disabled = !open || index === rows.length - 1;
+        row.handle.hidden = !open || rows.length < 2;
+        for (const [node, text] of [[row.back, "เลื่อนรูปที่ " + (index + 1) + " ไปก่อนหน้า"], [row.next, "เลื่อนรูปที่ " + (index + 1) + " ไปถัดไป"], [row.front, "ตั้งรูปที่ " + (index + 1) + " เป็นหน้าปก"]]) node.setAttribute("aria-label", text);
+      });
       nodes.addView.setAttribute("aria-busy", String(busy));
     }
     async function openAdd() {
@@ -208,14 +216,50 @@
     }
     function dropRow(row) { global.URL.revokeObjectURL(row.url); row.node.remove(); }
     function setState(row, text, tone) { row.state.textContent = text; row.state.dataset.tone = tone || ""; }
+    function moveRow(row, to, focus) {
+      const from = rows.indexOf(row);
+      if (busy || from < 0 || to < 0 || to >= rows.length || to === from) return;
+      rows.splice(from, 1); rows.splice(to, 0, row);
+      addForm.list.replaceChildren(...rows.map((entry) => entry.node));
+      renderAdd();
+      addForm.result.show(to === 0 ? "ตั้งเป็นหน้าปกแล้ว" : "ย้ายไปเป็นรูปที่ " + (to + 1) + " จาก " + rows.length + " แล้ว", "info");
+      if (focus) [focus, row.back, row.next].find((node) => !node.disabled && !node.hidden).focus();
+    }
+    // Drag by the handle only, so the page still scrolls by touch elsewhere. The photo moves when it is dropped.
+    function dragRow(row, down) {
+      if (down.button !== 0 || busy) return;
+      down.preventDefault();
+      let target = null;
+      const mark = (next) => { if (target) target.node.classList.remove("is-target"); target = next && next !== row ? next : null; if (target) target.node.classList.add("is-target"); };
+      const move = (event) => {
+        row.node.style.transform = `translate(${event.clientX - down.clientX}px, ${event.clientY - down.clientY}px)`;
+        const below = global.document.elementFromPoint(event.clientX, event.clientY), tile = below && below.closest(".admin-gallery__new");
+        mark(rows.find((entry) => entry.node === tile));
+      };
+      const end = (event) => {
+        global.removeEventListener("pointermove", move); global.removeEventListener("pointerup", end); global.removeEventListener("pointercancel", end);
+        const to = event.type === "pointerup" && target ? rows.indexOf(target) : -1;
+        mark(null); row.node.style.transform = ""; row.node.classList.remove("is-dragging");
+        if (to >= 0) moveRow(row, to);
+      };
+      row.node.classList.add("is-dragging");
+      global.addEventListener("pointermove", move); global.addEventListener("pointerup", end); global.addEventListener("pointercancel", end);
+    }
     function addRow(prepared, name) {
-      const row = { prepared, uploaded: false, url: global.URL.createObjectURL(new Blob([prepared.small.bytes], { type: prepared.format === "jpeg" ? "image/jpeg" : "image/webp" })) };
+      const row = { prepared, uploaded: false, uploadId: "", url: global.URL.createObjectURL(new Blob([prepared.small.bytes], { type: prepared.format === "jpeg" ? "image/jpeg" : "image/webp" })) };
       row.node = make("li", "admin-gallery__new"); row.state = make("p", "admin-gallery__new-state"); row.state.setAttribute("aria-live", "polite");
       row.remove = button("เอาออก", () => { rows = rows.filter((other) => other !== row); dropRow(row); renderAdd(); }, "button--secondary");
       row.remove.setAttribute("aria-label", "เอารูป " + name + " ออก");
-      const image = make("img", "admin-gallery__thumb-img"), box = make("div", "admin-gallery__thumb");
-      image.src = row.url; image.alt = "รูปที่เลือก " + name; box.append(image);
-      row.node.append(box, row.state, row.remove); rows.push(row); addForm.list.append(row.node);
+      const image = make("img", "admin-gallery__thumb-img"), box = make("div", "admin-gallery__thumb"), tools = make("div", "admin-gallery__new-tools");
+      image.src = row.url; image.alt = "รูปที่เลือก " + name; image.draggable = false;
+      row.number = make("strong", "admin-gallery__new-number");
+      row.handle = make("span", "admin-gallery__handle", "⋮⋮"); row.handle.setAttribute("aria-hidden", "true"); row.handle.title = "ลากเพื่อเลื่อนลำดับ";
+      row.handle.addEventListener("pointerdown", (event) => dragRow(row, event));
+      row.back = button("◀", () => moveRow(row, rows.indexOf(row) - 1, row.back), "button--secondary"); row.back.dataset.role = "back";
+      row.next = button("▶", () => moveRow(row, rows.indexOf(row) + 1, row.next), "button--secondary"); row.next.dataset.role = "next";
+      row.front = button("เป็นหน้าปก", () => moveRow(row, 0, row.next), "button--secondary"); row.front.dataset.role = "front";
+      box.append(image, row.handle); tools.append(row.back, row.next);
+      row.node.append(box, row.number, tools, row.front, row.state, row.remove); rows.push(row); addForm.list.append(row.node);
     }
     async function pickFiles(files) {
       if (busy) return;
@@ -249,12 +293,22 @@
     }
     async function uploadRow(row) {
       setState(row, "กำลังอัปโหลด…");
-      try { await api.uploadGalleryImage(token, { media_id: draft.id, format: row.prepared.format, large_b64: resize.toBase64(row.prepared.large.bytes), small_b64: resize.toBase64(row.prepared.small.bytes) }); }
+      try { row.uploadId = (await api.uploadGalleryImage(token, { media_id: draft.id, format: row.prepared.format, large_b64: resize.toBase64(row.prepared.large.bytes), small_b64: resize.toBase64(row.prepared.small.bytes) })).item.upload_id; }
       catch (error) {
         // The same photo is never stored twice, so an unsure upload is simply sent once more by "ลองใหม่".
         setState(row, "✕ " + messageOf(error), "error"); throw error;
       }
       row.uploaded = true; setState(row, "✓ อัปโหลดแล้ว", "ok");
+    }
+    // Photos are stored in the order they arrive. After a failed or unsure round that can differ from the order on the
+    // page, so the wanted order is saved then.
+    async function fixOrder() {
+      if (!draft.check) return;
+      const current = (await api.getGalleryUploads(token, { media_id: draft.id })).items.map((item) => item.upload_id);
+      const wanted = [...new Set(rows.map((row) => row.uploadId))].filter((id) => current.includes(id));
+      const order = [...wanted, ...current.filter((id) => !wanted.includes(id))];
+      if (order.join() !== current.join()) await api.saveGalleryUploads(token, { media_id: draft.id, expected_ids: current, order, cover_id: null, captions: {} });
+      draft.check = false;
     }
     async function publishGallery() {
       try { await api.updateGalleryItem(token, { media_id: draft.id, expected_revision: draft.revision, status: "published" }); }
@@ -279,9 +333,10 @@
         for (const [index, row] of todo.entries()) {
           if (stopped) { setState(row, "ยังไม่ได้ส่ง"); failed += 1; continue; }
           f.result.show("กำลังอัปโหลดรูป " + (index + 1) + " จาก " + todo.length + " กรุณาอย่าปิดหน้านี้", "info");
-          try { await uploadRow(row); } catch (error) { warn("upload", error); failed += 1; if (error && STOP.includes(error.code)) stopped = error; }
+          try { await uploadRow(row); } catch (error) { warn("upload", error); failed += 1; draft.check = true; if (error && STOP.includes(error.code)) stopped = error; }
           renderAdd();
         }
+        if (!failed) await fixOrder();
         if (publish && !failed) { f.result.show("กำลังเผยแพร่…", "info"); await publishGallery(); }
       } catch (error) { warn("save", error); problem = error; }
       busy = false;
