@@ -339,11 +339,44 @@
     mount.append(link);
   }
 
+  // Every photo of the product under the big one, in the admin's order (D36). A click or Enter shows it big. With fewer
+  // than two photos, or without the upload layer, the row stays hidden.
+  function renderProductPhotos(product, name, lang) {
+    const row = global.document.querySelector("[data-product-photos]");
+    const media = global.document.querySelector("[data-product-detail-media]");
+    if (!row || !global.TakhunMedia?.uploadedProductPhotos) return;
+    const generation = Number(row._takhunGeneration || 0) + 1;
+    row._takhunGeneration = generation;
+    row.hidden = true; row.replaceChildren();
+    const alt = format("products.image_alt", { name });
+    global.TakhunMedia.uploadedProductPhotos(product.product_id).then(({ cover, photos }) => {
+      if (row._takhunGeneration !== generation || photos.length < 2) return;
+      const caption = make("p", "product-photos__caption"); caption.setAttribute("aria-live", "polite");
+      const list = make("div", "product-photos__list");
+      const select = (photo, button, render) => {
+        list.querySelectorAll("button").forEach((item) => item.setAttribute("aria-pressed", String(item === button)));
+        const text = lang === "en" ? photo.caption_en || photo.caption_th : photo.caption_th;
+        caption.textContent = text; caption.hidden = !text;
+        if (render) global.TakhunMedia.renderUploadedImage(media, photo, { className: "product-detail-page__image", loading: "eager", sizes: PRODUCT_DETAIL_SIZES, lang, fallbackAlt: alt, onError: () => { button.remove(); media.replaceChildren(); appendProductImage(media, product, name, true); } });
+      };
+      photos.forEach((photo, index) => {
+        const button = make("button", "product-photos__item"); button.type = "button"; button.setAttribute("aria-pressed", "false");
+        button.setAttribute("aria-label", format("product_detail.photo_number", { number: index + 1, total: photos.length }));
+        global.TakhunMedia.renderUploadedImage(button, photo, { className: "product-photos__image", decorative: true, loading: "lazy", sizes: "6rem", lang, onError: () => { button.remove(); if (list.children.length < 2) row.hidden = true; } });
+        button.addEventListener("click", () => select(photo, button, true));
+        list.append(button);
+        if (cover && photo.key_large === cover.key_large) select(photo, button, false);
+      });
+      row.append(list, caption); row.hidden = false;
+    });
+  }
+
   function renderProductDetail(product) {
     const lang = currentLang();
     const name = localized(product, "name", lang) || t("products.unnamed");
     global.document.title = format("product_detail.page_title", { name });
     const media = global.document.querySelector("[data-product-detail-media]"); media.replaceChildren(); appendProductImage(media, product, name, true);
+    renderProductPhotos(product, name, lang);
     const summary = global.document.querySelector("[data-product-detail-summary]"); summary.replaceChildren();
     if (product.category) summary.append(make("span", "product-detail-page__badge", categoryLabel(product.category)));
     summary.append(make("h1", "product-detail-page__title", name));
@@ -388,6 +421,7 @@
     async function fetchDetail() {
       if (!validateDetailRequestId(productId)) { setPageState(states, "invalid-id"); return; }
       setPageState(states, "loading");
+      global.TakhunMedia?.useProductUploads?.(productId); // one uploads call for this page: main photo + thumbnails
       try {
         const data = await global.TakhunApi.getProductDetail(productId, { lang: currentLang() }, { mock: ({ product_id: id }) => mockGetProductDetail(id) });
         product = normalizeProductDetail(data);

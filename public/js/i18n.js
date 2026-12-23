@@ -178,8 +178,8 @@
 
   Object.assign(I18N_MESSAGES.th.products, { demo_notice: "ข้อมูลราคาและช่องทางติดต่อที่ยังไม่ยืนยันจะไม่แสดง", contact_price: "ยังไม่มีราคาที่ยืนยัน" });
   Object.assign(I18N_MESSAGES.en.products, { demo_notice: "Unverified prices and contact channels are not shown.", contact_price: "No verified price" });
-  Object.assign(I18N_MESSAGES.th.product_detail, { demo_notice: "ข้อมูลราคาและช่องทางติดต่อที่ยังไม่ยืนยันจะไม่แสดง" });
-  Object.assign(I18N_MESSAGES.en.product_detail, { demo_notice: "Unverified prices and contact channels are not shown." });
+  Object.assign(I18N_MESSAGES.th.product_detail, { photo_number: "รูปที่ {number} จาก {total}", demo_notice: "ข้อมูลราคาและช่องทางติดต่อที่ยังไม่ยืนยันจะไม่แสดง" });
+  Object.assign(I18N_MESSAGES.en.product_detail, { photo_number: "Photo {number} of {total}", demo_notice: "Unverified prices and contact channels are not shown." });
 
   Object.assign(I18N_MESSAGES.th.events, {
     demo_notice: MVP_CONTENT_COPY.th.travel_notice,

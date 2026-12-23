@@ -8,6 +8,8 @@ var MediaUploadService_WRITE_ROLES_ = ["super_admin", "editor"];
 // that refuse upload and save (read, delete and retry always work, C4); limitCode: the per-item limit error.
 var MediaUploadService_PLACE_ = { type: "place", idKey: "place_id", sheet: "places", idColumn: "place_id", folder: "places", closed: ["archived"], limitCode: "LIMIT_PLACE", limitKey: "per_place" };
 var MediaUploadService_ROUTE_ = { type: "route", idKey: "route_id", sheet: "routes", idColumn: "route_id", folder: "routes", closed: ["archived", "deleted"], limitCode: "LIMIT_ROUTE", limitKey: "per_route" };
+// D36: limit = active photos per product (places and routes use MediaUploadSchema_PER_PLACE_LIMIT_).
+var MediaUploadService_PRODUCT_ = { type: "product", idKey: "product_id", sheet: "products", idColumn: "product_id", folder: "products", closed: ["archived", "deleted"], limitCode: "LIMIT_PRODUCT", limitKey: "per_product", limit: 10 };
 var MediaUploadService_PLACE_ID_PATTERN_ = /^[A-Za-z0-9][A-Za-z0-9_-]{0,99}$/;
 var MediaUploadService_UPLOAD_KEYS_ = ["place_id", "format", "large_b64", "small_b64"];
 var MediaUploadService_UPLOAD_OPTIONAL_KEYS_ = ["caption_th", "caption_en"];
@@ -32,6 +34,10 @@ var MediaUploadService_ROUTE_MESSAGES_ = {
   NOT_FOUND: "ไม่พบเส้นทางหรือรูปนี้",
   LIMIT_ROUTE: "เส้นทางนี้มีรูปครบ 20 รูปแล้ว ลบรูปเดิมก่อนจึงจะเพิ่มได้"
 };
+var MediaUploadService_PRODUCT_MESSAGES_ = {
+  NOT_FOUND: "ไม่พบสินค้าหรือรูปนี้",
+  LIMIT_PRODUCT: "สินค้านี้มีรูปครบ 10 รูปแล้ว ลบรูปเดิมก่อนจึงจะเพิ่มได้"
+};
 var MediaUploadService_IMAGE_REASONS_ = {
   IMAGE_FORMAT: ["format", "ไฟล์ต้องเป็นรูป WebP หรือ JPEG"],
   IMAGE_EXIF: ["exif", "รูปยังมีข้อมูลแฝง (EXIF/GPS) กรุณาเลือกรูปใหม่"],
@@ -43,7 +49,7 @@ var MediaUploadService_IMAGE_REASONS_ = {
 
 // ---- 5a helpers ----
 
-// Keys for one photo: uploads/<places|routes>/<lower-case id>/<first 32 hex of SHA-256 of the large file>-(1600|800).<ext>.
+// Keys for one photo: uploads/<places|routes|products>/<lower-case id>/<first 32 hex of SHA-256 of the large file>-(1600|800).<ext>.
 function MediaUploadService_entityKeys_(entity, id, sha256, format) {
   var segment = String(id).toLowerCase();
   if (!/^[a-z0-9][a-z0-9-]{0,63}$/.test(segment) || !/^[a-f0-9]{64}$/.test(sha256) || (format !== "webp" && format !== "jpeg")) {
@@ -163,7 +169,12 @@ function MediaUploadService_execute_(token, roles, operation, overrides) {
 }
 
 function MediaUploadService_messagesFor_(entity) {
+  if (entity === MediaUploadService_PRODUCT_) return MediaUploadService_PRODUCT_MESSAGES_;
   return entity === MediaUploadService_ROUTE_ ? MediaUploadService_ROUTE_MESSAGES_ : null;
+}
+
+function MediaUploadService_limitFor_(entity) {
+  return entity.limit || MediaUploadSchema_PER_PLACE_LIMIT_;
 }
 
 function MediaUploadService_decode_(text) {
@@ -218,7 +229,7 @@ function MediaUploadService_entityLimits_(entity, table, id, sha256, dailyLimit,
   var activeRows = MediaUploadService_activeFor_(entity, table, id);
   var duplicate = activeRows.filter(function (entry) { return entry.values.sha256 === sha256; })[0];
   if (duplicate) return duplicate;
-  if (activeRows.length >= MediaUploadSchema_PER_PLACE_LIMIT_) throw new Error(entity.limitCode);
+  if (activeRows.length >= MediaUploadService_limitFor_(entity)) throw new Error(entity.limitCode);
   if (MediaUploadService_todayCount_(table, nowIso) >= dailyLimit) throw new Error("LIMIT_DAILY");
   return null;
 }
@@ -432,7 +443,7 @@ function MediaUploadService_getUploads_(entity, token, payload) {
     var settings = MediaUploadSchema_settings_();
     var todayCount = MediaUploadService_todayCount_(table, new Date().toISOString());
     var limits = {};
-    limits[entity.limitKey] = MediaUploadSchema_PER_PLACE_LIMIT_;
+    limits[entity.limitKey] = MediaUploadService_limitFor_(entity);
     limits.daily_left = Math.max(0, settings.dailyLimit - todayCount);
     limits.max_bytes_large = MediaImageCheck_MAX_LARGE_BYTES_;
     limits.max_bytes_small = MediaImageCheck_MAX_SMALL_BYTES_;
@@ -671,6 +682,28 @@ function adminDeleteRouteUpload_(token, payload) {
 
 function adminRetryRouteUploadDeletes_(token, payload) {
   return MediaUploadService_retryDeletes_(MediaUploadService_ROUTE_, token, payload);
+}
+
+// ---- phase 2b-1: product photos (spec D36; same rules as routes, product_id, 10 per product) ----
+
+function adminGetProductUploads_(token, payload) {
+  return MediaUploadService_getUploads_(MediaUploadService_PRODUCT_, token, payload);
+}
+
+function adminUploadProductImage_(token, payload) {
+  return MediaUploadService_uploadImage_(MediaUploadService_PRODUCT_, token, payload);
+}
+
+function adminSaveProductUploads_(token, payload) {
+  return MediaUploadService_saveUploads_(MediaUploadService_PRODUCT_, token, payload);
+}
+
+function adminDeleteProductUpload_(token, payload) {
+  return MediaUploadService_deleteUpload_(MediaUploadService_PRODUCT_, token, payload);
+}
+
+function adminRetryProductUploadDeletes_(token, payload) {
+  return MediaUploadService_retryDeletes_(MediaUploadService_PRODUCT_, token, payload);
 }
 
 // ---- task 8: connection test (T11, criterion 13) ----
