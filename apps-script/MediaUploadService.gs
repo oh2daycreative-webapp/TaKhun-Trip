@@ -11,8 +11,8 @@ var MediaUploadService_ROUTE_ = { type: "route", idKey: "route_id", sheet: "rout
 // D36, D37: limit = active photos per product or event (places and routes use MediaUploadSchema_PER_PLACE_LIMIT_).
 var MediaUploadService_PRODUCT_ = { type: "product", idKey: "product_id", sheet: "products", idColumn: "product_id", folder: "products", closed: ["archived", "deleted"], limitCode: "LIMIT_PRODUCT", limitKey: "per_product", limit: 10 };
 var MediaUploadService_EVENT_ = { type: "event", idKey: "event_id", sheet: "events", idColumn: "event_id", folder: "events", closed: ["archived", "deleted"], limitCode: "LIMIT_EVENT", limitKey: "per_event", limit: 10 };
-// D38: one gallery item shows one photo. The limit is 2 only so a new photo can be stored before the old one is removed.
-var MediaUploadService_GALLERY_ = { type: "gallery", idKey: "media_id", sheet: "gallery", idColumn: "media_id", folder: "gallery", closed: ["archived", "deleted"], limitCode: "LIMIT_GALLERY", limitKey: "per_item", limit: 2 };
+// D38: one gallery item is a named gallery with up to 20 photos.
+var MediaUploadService_GALLERY_ = { type: "gallery", idKey: "media_id", sheet: "gallery", idColumn: "media_id", folder: "gallery", closed: ["archived", "deleted"], limitCode: "LIMIT_GALLERY", limitKey: "per_gallery", limit: 20 };
 var MediaUploadService_PLACE_ID_PATTERN_ = /^[A-Za-z0-9][A-Za-z0-9_-]{0,99}$/;
 var MediaUploadService_UPLOAD_KEYS_ = ["place_id", "format", "large_b64", "small_b64"];
 var MediaUploadService_UPLOAD_OPTIONAL_KEYS_ = ["caption_th", "caption_en"];
@@ -46,8 +46,8 @@ var MediaUploadService_EVENT_MESSAGES_ = {
   LIMIT_EVENT: "กิจกรรมนี้มีรูปครบ 10 รูปแล้ว ลบรูปเดิมก่อนจึงจะเพิ่มได้"
 };
 var MediaUploadService_GALLERY_MESSAGES_ = {
-  NOT_FOUND: "ไม่พบรายการแกลเลอรีหรือรูปนี้",
-  LIMIT_GALLERY: "รายการนี้มีรูปเก่าค้างอยู่ ลบรูปเก่าก่อนจึงจะเปลี่ยนรูปได้"
+  NOT_FOUND: "ไม่พบแกลเลอรีหรือรูปนี้",
+  LIMIT_GALLERY: "แกลเลอรีนี้มีรูปครบ 20 รูปแล้ว ลบรูปเดิมก่อนจึงจะเพิ่มได้"
 };
 var MediaUploadService_IMAGE_REASONS_ = {
   IMAGE_FORMAT: ["format", "ไฟล์ต้องเป็นรูป WebP หรือ JPEG"],
@@ -741,15 +741,11 @@ function adminRetryEventUploadDeletes_(token, payload) {
   return MediaUploadService_retryDeletes_(MediaUploadService_EVENT_, token, payload);
 }
 
-// ---- phase 2b-3: gallery photos (spec D38; one photo per item, media_id; captions and order live in the gallery sheet) ----
+// ---- phase 2b-3: gallery photos (spec D38; same rules as products, media_id, 20 per gallery) ----
 
-// True when the item has an uploaded photo (AdminGalleryService asks before publishing).
+// True when the gallery has an uploaded photo (AdminGalleryService asks before publishing).
 function MediaUploadService_hasGalleryPhoto_(mediaId) {
   return MediaUploadService_activeFor_(MediaUploadService_GALLERY_, MediaUploadService_uploadTable_(), mediaId).length > 0;
-}
-
-function MediaUploadService_emptyPayload_(payload) {
-  if (!payload || typeof payload !== "object" || Array.isArray(payload) || Object.keys(payload).length) throw new Error("VALIDATION_ERROR");
 }
 
 // Published items in the order the site shows them (GalleryService_sort_: sort_order, then sheet order).
@@ -760,50 +756,50 @@ function MediaUploadService_publishedGallery_(table) {
   });
 }
 
-// Every gallery photo in one answer (list thumbnails, editor and order page): photos of each item, oldest first.
-function adminGetGalleryUploads_(token, payload) {
+// Cover and photo count of every gallery (list thumbnails and order page), the published order and today's quota.
+function adminGetGalleryOverview_(token, payload) {
   return MediaUploadService_execute_(token, MediaUploadService_READ_ROLES_, function (admin) {
-    MediaUploadService_emptyPayload_(payload);
+    if (!payload || typeof payload !== "object" || Array.isArray(payload) || Object.keys(payload).length) throw new Error("VALIDATION_ERROR");
     var entity = MediaUploadService_GALLERY_;
     var table = MediaUploadService_uploadTable_();
     var settings = MediaUploadSchema_settings_();
-    var rows = table.rows.filter(function (entry) { return entry.values.entity_type === entity.type; });
     var gallery;
     try { gallery = SheetService_readTable_(entity.sheet, [entity.idColumn, "status", "sort_order", "title_th"]); } catch (_galleryError) { throw new Error("SERVER_ERROR"); }
+    var galleries = [];
+    gallery.rows.forEach(function (row) {
+      var photos = MediaUploadService_sortedActive_(table, row.values.media_id, entity);
+      if (!photos.length) return;
+      var cover = photos.filter(function (entry) { return entry.values.is_cover === "true"; })[0] || photos[0];
+      galleries.push({ media_id: row.values.media_id, count: photos.length, cover: MediaUploadService_item_(cover.values, entity) });
+    });
     return {
       enabled: settings.enabled,
       can_write: MediaUploadService_WRITE_ROLES_.indexOf(admin.role) !== -1,
       daily_left: Math.max(0, settings.dailyLimit - MediaUploadService_todayCount_(table, new Date().toISOString())),
-      items: rows.filter(function (entry) { return entry.values.status === "active"; }).sort(function (left, right) {
-        return (Number(left.values.sort_order) || 0) - (Number(right.values.sort_order) || 0) || left.sourceRowNumber - right.sourceRowNumber;
-      }).map(function (entry) { return MediaUploadService_item_(entry.values, entity); }),
-      published: MediaUploadService_publishedGallery_(gallery).map(function (entry) { return { media_id: entry.values.media_id, title_th: String(entry.values.title_th || "") }; }),
-      delete_pending: rows.filter(function (entry) { return entry.values.object_state === "delete_pending"; }).length
+      galleries: galleries,
+      published: MediaUploadService_publishedGallery_(gallery).map(function (entry) { return { media_id: entry.values.media_id, title_th: String(entry.values.title_th || "") }; })
     };
   }, MediaUploadService_GALLERY_MESSAGES_);
+}
+
+function adminGetGalleryUploads_(token, payload) {
+  return MediaUploadService_getUploads_(MediaUploadService_GALLERY_, token, payload);
 }
 
 function adminUploadGalleryImage_(token, payload) {
   return MediaUploadService_uploadImage_(MediaUploadService_GALLERY_, token, payload);
 }
 
+function adminSaveGalleryUploads_(token, payload) {
+  return MediaUploadService_saveUploads_(MediaUploadService_GALLERY_, token, payload);
+}
+
 function adminDeleteGalleryUpload_(token, payload) {
   return MediaUploadService_deleteUpload_(MediaUploadService_GALLERY_, token, payload);
 }
 
-// Finishes the file part of every gallery delete that is still pending.
 function adminRetryGalleryUploadDeletes_(token, payload) {
-  return MediaUploadService_executeWrite_(token, function () {
-    MediaUploadService_emptyPayload_(payload);
-    var pendingRows = MediaUploadService_uploadTable_().rows.filter(function (entry) {
-      return entry.values.entity_type === MediaUploadService_GALLERY_.type && entry.values.status === "deleted" && entry.values.object_state === "delete_pending";
-    });
-    var stillPending = 0;
-    pendingRows.forEach(function (entry) {
-      if (!MediaUploadService_finishFileDelete_(entry.values.upload_id, [entry.values.key_large, entry.values.key_small])) stillPending += 1;
-    });
-    return { retried: pendingRows.length, still_pending: stillPending };
-  }, MediaUploadService_GALLERY_MESSAGES_);
+  return MediaUploadService_retryDeletes_(MediaUploadService_GALLERY_, token, payload);
 }
 
 var MediaUploadService_GALLERY_ORDER_MAX_ = 1000;

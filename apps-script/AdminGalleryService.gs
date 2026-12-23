@@ -19,7 +19,7 @@ var AdminGalleryService_TRANSITIONS_ = {
 };
 var AdminGalleryService_AUDIT_HEADERS_ = ["log_id", "admin_id", "action", "entity_type", "entity_id", "description", "created_at", "audit_id", "actor_admin_id", "occurred_at"];
 var AdminGalleryService_MANIFEST_ID_PATTERN_ = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
-// D38: ids the admin page makes for its own photos (media_uploads); every other id must be in the media manifest.
+// D38: ids the admin page makes for its own galleries (media_uploads); every other id must be in the media manifest.
 var AdminGalleryService_UPLOAD_ID_PATTERN_ = /^gal-[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 
 // F-17: one structured line in Executions per failed write, like F-10 for Places.

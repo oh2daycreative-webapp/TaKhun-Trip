@@ -143,6 +143,8 @@ function routeRequest_(method, event) {
         if (action === "adminGetGalleryUploads") return createJsonResponse_(adminGetGalleryUploads_(body.token, body.payload));
         if (action === "adminDeleteGalleryUpload") return createJsonResponse_(adminDeleteGalleryUpload_(body.token, body.payload));
         if (action === "adminRetryGalleryUploadDeletes") return createJsonResponse_(adminRetryGalleryUploadDeletes_(body.token, body.payload));
+        if (action === "adminSaveGalleryUploads") return createJsonResponse_(adminSaveGalleryUploads_(body.token, body.payload));
+        if (action === "adminGetGalleryOverview") return createJsonResponse_(adminGetGalleryOverview_(body.token, body.payload));
         if (action === "adminReorderGallery") return createJsonResponse_(adminReorderGallery_(body.token, body.payload));
         if (action === "adminGetSiteImages") return createJsonResponse_(adminGetSiteImages_(body.token, body.payload));
         if (action === "adminSetSiteImage") return createJsonResponse_(adminSetSiteImage_(body.token, body.payload));

@@ -1,28 +1,29 @@
 "use strict";
 
-// Gallery photos in Admin (spec D38; server: the gallery part of MediaUploadService.gs). One gallery item = one photo.
-// admin-gallery.js owns the list and the text editor; this file adds: "เพิ่มภาพ" (up to 10 photos at once, each becomes
-// an item), the photo box in the editor (change or remove the photo), the order page and the list thumbnails.
-// A photo is saved in three steps: create the item, upload the file, publish. The item id is made here, so repeating a
-// step after an unsure answer never makes a second item, and "ลองใหม่" continues from the step that failed.
+// Galleries in Admin (spec D38; server: the gallery part of MediaUploadService.gs). A gallery has one name that says what
+// its photos are about; the photos themselves have no names. admin-gallery.js owns the list and the text editor; this
+// file adds: "สร้างแกลเลอรี" (name + up to 20 photos in one go), the photo section in the editor (the shared component of
+// admin-place-uploads.js), the order page and the list covers.
+// A new gallery is saved in steps: create it, upload each photo, publish. Its id is made here, so repeating a step after
+// an unsure answer never makes a second gallery, and "ลองใหม่" continues from the step that failed.
 (function createAdminGalleryPhotos(global) {
-  const BATCH = 10;
+  const MAX = 20;
   const CATEGORIES = Object.freeze([["dam_lake", "เขื่อนและทะเลสาบ"], ["mountain_nature", "ภูเขาและธรรมชาติ"], ["community_life", "ชุมชนและวิถีชีวิต"], ["food_fruit", "อาหารและผลไม้"], ["activity_tradition", "กิจกรรมและประเพณี"]]);
   const ACCEPT = "image/jpeg,image/png,image/webp,image/heic,image/heif";
   const ICONS = Object.freeze({ ok: "✓", warn: "⚠", error: "✕", info: "ℹ" });
   const UNCERTAIN = Object.freeze(["TIMEOUT", "NETWORK_ERROR", "HTTP_ERROR", "MALFORMED_RESPONSE", "REDIRECT_BOUNCE", "OUTCOME_UNKNOWN"]);
   const STOP = Object.freeze(["UNAUTHORIZED", "FORBIDDEN", "LIMIT_DAILY", "UPLOAD_DISABLED"]); // the next photo would fail too
-  const UNSURE = "ไม่แน่ใจผล กรุณากดลองใหม่ ระบบจะตรวจให้ก่อนและไม่สร้างรายการซ้ำ";
+  const UNSURE = "ไม่แน่ใจผล กรุณากดลองใหม่ ระบบจะตรวจให้ก่อนและไม่สร้างซ้ำ";
   const PHONE_HINT = "ถ้าอัปโหลดจากมือถือไม่ได้ ให้ใช้คอมพิวเตอร์";
   const MESSAGES = Object.freeze({
     UPLOAD_DISABLED: "ปิดการอัปโหลดรูปอยู่ในขณะนี้",
     LIMIT_DAILY: "วันนี้อัปโหลดรูปครบจำนวนที่กำหนดแล้ว กรุณาลองใหม่พรุ่งนี้",
-    LIMIT_GALLERY: "รายการนี้มีรูปเก่าค้างอยู่ กรุณาลบรูปเก่าก่อน",
+    LIMIT_GALLERY: "แกลเลอรีนี้มีรูปครบ 20 รูปแล้ว",
     STORAGE_ERROR: "เชื่อมต่อที่เก็บรูปไม่สำเร็จ กรุณาลองใหม่",
     BUSY: "ระบบกำลังบันทึกงานอื่น กรุณาลองใหม่อีกครั้ง",
     CONTENT_LOCK: "ระบบกำลังบันทึกงานอื่น กรุณาลองใหม่อีกครั้ง",
     CONFLICT: "ข้อมูลถูกแก้ไขจากที่อื่น โหลดข้อมูลล่าสุดให้แล้ว กรุณาตรวจก่อนทำอีกครั้ง",
-    NOT_FOUND: "ไม่พบรายการนี้ หรือรายการถูกเก็บถาวรแล้ว",
+    NOT_FOUND: "ไม่พบแกลเลอรีนี้ หรือถูกเก็บถาวรแล้ว",
     WRITE_REJECTED: "ไม่ได้บันทึก: ชีตปลายทางยังไม่พร้อม กรุณาแจ้งผู้ดูแลระบบ",
     FORBIDDEN: "บัญชีนี้ไม่มีสิทธิ์จัดการแกลเลอรี",
     UNAUTHORIZED: "เซสชันหมดอายุ กรุณาเข้าสู่ระบบใหม่",
@@ -79,12 +80,12 @@
   }
   const isPhone = () => /Android|iPhone|iPod|Mobile/i.test(String(global.navigator && global.navigator.userAgent || ""));
 
-  // options: { api, token, canWrite, nodes: { listView, add, order, addView, orderView, panel, notice, pending }, reloadList() }
+  // options: { api, token, canWrite, nodes: { listView, add, order, addView, orderView, photos, notice }, reloadList() }
   function init(options) {
     const { api, token, canWrite, nodes, reloadList } = options;
     const resize = options.resize || global.TakhunImageResize;
-    let data = null, places = [], approved = null, busy = false, rows = [], panel = null;
-    const photosOf = (id) => data ? data.items.filter((item) => item.media_id === id) : [];
+    let data = null, places = [], approved = null, busy = false, rows = [], draft = null, section = null;
+    const galleryOf = (id) => data && data.galleries.find((item) => item.media_id === id) || null;
     const placeName = (id) => { const place = places.find((entry) => entry.place_id === id); return place ? place.name_th || place.place_id : ""; };
     const notice = resultBox();
     nodes.notice.replaceChildren(notice.node);
@@ -92,7 +93,7 @@
     // ---- data ----
 
     async function load() {
-      try { data = await api.getGalleryUploads(token); return true; }
+      try { data = await api.getGalleryOverview(token); return true; }
       catch (error) { warn("load", error); data = null; return false; }
       finally { renderThumbs(); renderBar(); }
     }
@@ -110,7 +111,7 @@
       if (addForm) fillPlaces();
     }
     const placesReady = canWrite ? loadPlaces() : Promise.resolve();
-    // Photos that ship with the site (media manifest): asked for once, only when an item has no uploaded photo.
+    // Photos that ship with the site (media manifest): asked for once, only when a gallery has no uploaded photo.
     function approvedPhotos() {
       if (!approved) approved = api.getGalleryMediaOptions(token, { page: 1, page_size: 100 }).then((result) => new Map(result.items.map((item) => [item.media_id, item])), (error) => { warn("approved", error); approved = null; return new Map(); });
       return approved;
@@ -124,12 +125,12 @@
       return image;
     }
     async function fillThumb(box, id) {
-      const photo = photosOf(id)[0];
-      if (photo) { box.replaceChildren(photoImage(photo, "")); return; }
+      const gallery = galleryOf(id);
+      if (gallery) { box.replaceChildren(photoImage(gallery.cover, ""), make("span", "admin-gallery__count", gallery.count + " รูป")); return; }
       if (!data) { box.replaceChildren(make("span", "", "กำลังโหลดรูป…")); return; }
       box.replaceChildren(make("span", "", "ยังไม่มีรูป"));
       const item = id.startsWith("gal-") ? null : (await approvedPhotos()).get(id);
-      if (!item || photosOf(id)[0]) return;
+      if (!item || galleryOf(id)) return;
       const image = make("img", "admin-gallery__thumb-img");
       image.src = "../" + item.outputs[0].path; image.alt = "";
       box.replaceChildren(image);
@@ -145,14 +146,7 @@
     function renderBar() {
       nodes.add.hidden = !canWrite;
       nodes.order.hidden = !canWrite || !data || data.published.length < 2;
-      nodes.pending.hidden = !canWrite || !data || !data.delete_pending;
     }
-    nodes.pending.replaceChildren(make("p", "", "ไฟล์รูปเก่าบางไฟล์ยังลบจากที่เก็บรูปไม่เสร็จ (ไม่แสดงบนเว็บแล้ว)"), button("ลบไฟล์เก่าอีกครั้ง", async () => {
-      if (busy) return;
-      busy = true;
-      try { await api.retryGalleryUploadDeletes(token); } catch (error) { warn("retry", error); }
-      await load(); busy = false;
-    }, "button--secondary"));
 
     function showList(message, tone) {
       nodes.addView.hidden = true; nodes.orderView.hidden = true; nodes.listView.hidden = false;
@@ -161,25 +155,29 @@
       reloadList(); load();
     }
 
-    // ---- add photos ----
+    // ---- new gallery ----
 
     let addForm = null;
     function buildAdd() {
-      const f = { result: resultBox(), category: make("select"), place: make("select"), credit: make("input"), list: make("ol", "admin-gallery__new-list"), quota: make("p", "content-hint") };
+      const f = { result: resultBox(), name: make("input"), about: make("textarea"), category: make("select"), place: make("select"), credit: make("input"), list: make("ol", "admin-gallery__new-list"), quota: make("p", "content-hint") };
+      f.name.name = "new_name"; f.name.required = true; f.name.maxLength = 200; f.about.name = "new_about"; f.about.maxLength = 2000; f.about.rows = 3;
+      f.name.addEventListener("input", () => f.name.removeAttribute("aria-invalid"));
       f.category.required = true; f.category.name = "new_category";
       f.category.append(option("", "เลือกหมวดหมู่"), ...CATEGORIES.map(([value, text]) => option(value, text)));
       f.place.name = "new_place"; f.credit.name = "new_credit"; f.credit.maxLength = 500;
-      f.pick = picker("เลือกรูป (ครั้งละไม่เกิน " + BATCH + " รูป)", true, pickFiles);
+      f.pick = picker("เลือกรูป (เลือกพร้อมกันได้หลายรูป)", true, pickFiles);
       f.back = button("กลับรายการ", () => { if (mayLeave()) showList(); }, "button--secondary");
-      f.draft = button("บันทึกฉบับร่าง", () => saveRows(false), "button--secondary");
-      f.publish = button("บันทึกและเผยแพร่", () => saveRows(true));
-      const head = make("div", "content-toolbar"), shared = make("fieldset"), grid = make("div", "content-grid"), actions = make("div", "content-toolbar");
-      f.title = make("h2", "", "เพิ่มภาพ"); f.title.tabIndex = -1;
+      f.draft = button("บันทึกฉบับร่าง", () => saveAll(false), "button--secondary");
+      f.publish = button("บันทึกและเผยแพร่", () => saveAll(true));
+      const head = make("div", "content-toolbar"), about = make("fieldset"), photos = make("fieldset"), grid = make("div", "content-grid"), actions = make("div", "content-toolbar");
+      f.title = make("h2", "", "สร้างแกลเลอรี"); f.title.tabIndex = -1;
       head.append(f.title, f.back);
-      grid.append(field("หมวดหมู่ *", f.category), field("สถานที่เกี่ยวข้อง", f.place), field("เครดิต", f.credit));
-      shared.append(make("legend", "", "ใช้กับทุกรูปในชุดนี้"), grid);
+      grid.append(field("หมวดหมู่ *", f.category), field("สถานที่เกี่ยวข้อง", f.place), field("คำอธิบาย", f.about), field("เครดิต", f.credit));
+      const name = field("ชื่อแกลเลอรี *", f.name); name.classList.add("admin-gallery__new-name");
+      about.append(make("legend", "", "แกลเลอรีนี้เกี่ยวกับอะไร"), name, make("p", "content-hint", "เช่น บรรยากาศตลาดคลองแสง หรือ งานลอยกระทง 2569 ใช้ชื่อนี้กับทุกรูปในแกลเลอรี"), grid);
+      photos.append(make("legend", "", "รูปภาพ"), make("p", "", "สูงสุด " + MAX + " รูป กว้างอย่างน้อย 1000 px ไฟล์ไม่เกิน 20 MB ใช้เฉพาะรูปที่ถ่ายเองหรือได้รับอนุญาต รูปแรกเป็นรูปหลัก เปลี่ยนได้ภายหลัง"), f.pick.label, f.quota, f.list);
       actions.append(f.draft, f.publish);
-      nodes.addView.replaceChildren(head, make("p", "", "รูปต้องกว้างอย่างน้อย 1000 px และไฟล์ไม่เกิน 20 MB ใช้เฉพาะรูปที่ถ่ายเองหรือได้รับอนุญาต"), f.pick.label, f.quota, f.list, shared, f.result.node, actions);
+      nodes.addView.replaceChildren(head, about, photos, f.result.node, actions);
       return f;
     }
     function fillPlaces() {
@@ -188,46 +186,41 @@
       addForm.place.value = current;
       if (addForm.place.selectedIndex < 0) addForm.place.value = "";
     }
-    const isDone = (row, publish) => row.uploaded && (row.published || !publish);
     function renderAdd() {
-      const f = addForm, open = canWrite && !busy, started = rows.some((row) => row.id);
-      f.pick.enable(open && Boolean(data && data.enabled) && rows.length < BATCH);
-      [f.back, f.category, f.place, f.credit].forEach((node) => { node.disabled = !open; });
-      f.draft.disabled = !open || !rows.some((row) => !isDone(row, false));
-      f.publish.disabled = !open || !rows.some((row) => !isDone(row, true));
-      f.draft.textContent = started ? "ลองใหม่ (ฉบับร่าง)" : "บันทึกฉบับร่าง";
-      f.publish.textContent = started ? "ลองใหม่ (เผยแพร่)" : "บันทึกและเผยแพร่";
-      f.quota.textContent = !data ? "โหลดข้อมูลรูปไม่สำเร็จ กรุณากลับรายการแล้วลองใหม่" : !data.enabled ? MESSAGES.UPLOAD_DISABLED : "วันนี้อัปโหลดได้อีก " + data.daily_left + " รูป (นับรวมทุกเมนู)";
-      rows.forEach((row) => { [row.title, row.caption, row.remove].forEach((node) => { node.disabled = !open || Boolean(row.id); }); });
+      const f = addForm, open = canWrite && !busy, made = Boolean(draft && draft.id);
+      f.pick.enable(open && Boolean(data && data.enabled) && rows.length < MAX);
+      f.back.disabled = f.draft.disabled = f.publish.disabled = !open;
+      [f.name, f.about, f.category, f.place, f.credit].forEach((node) => { node.disabled = !open || made; }); // once created, the text is edited in the gallery itself
+      f.draft.textContent = made ? "ลองใหม่ (ฉบับร่าง)" : "บันทึกฉบับร่าง";
+      f.publish.textContent = made ? "ลองใหม่ (เผยแพร่)" : "บันทึกและเผยแพร่";
+      f.quota.textContent = !data ? "โหลดข้อมูลรูปไม่สำเร็จ กรุณากลับรายการแล้วลองใหม่" : !data.enabled ? MESSAGES.UPLOAD_DISABLED : "เลือกแล้ว " + rows.length + " รูป · วันนี้อัปโหลดได้อีก " + data.daily_left + " รูป (นับรวมทุกเมนู)";
+      rows.forEach((row) => { row.remove.disabled = !open; row.remove.hidden = row.uploaded; });
       nodes.addView.setAttribute("aria-busy", String(busy));
     }
     async function openAdd() {
       if (busy) return;
       addForm = addForm || buildAdd();
-      notice.hide(); addForm.result.hide();
-      addForm.category.value = ""; addForm.credit.value = ""; addForm.place.value = "";
+      notice.hide(); addForm.result.hide(); draft = null;
+      [addForm.name, addForm.about, addForm.category, addForm.credit, addForm.place].forEach((node) => { node.value = ""; node.removeAttribute("aria-invalid"); });
       nodes.listView.hidden = true; nodes.addView.hidden = false;
-      fillPlaces(); addForm.list.replaceChildren(); renderAdd(); addForm.title.focus();
+      fillPlaces(); addForm.list.replaceChildren(); renderAdd(); addForm.name.focus();
       if (!data) { await load(); renderAdd(); }
     }
     function dropRow(row) { global.URL.revokeObjectURL(row.url); row.node.remove(); }
     function setState(row, text, tone) { row.state.textContent = text; row.state.dataset.tone = tone || ""; }
     function addRow(prepared, name) {
-      const row = { prepared, id: "", revision: "", uploaded: false, published: false, url: global.URL.createObjectURL(new Blob([prepared.small.bytes], { type: prepared.format === "jpeg" ? "image/jpeg" : "image/webp" })) };
-      row.node = make("li", "admin-gallery__new"); row.title = make("input"); row.caption = make("input"); row.state = make("p", "admin-gallery__new-state");
-      row.title.maxLength = 200; row.caption.maxLength = 500; row.title.dataset.role = "title"; row.caption.dataset.role = "caption"; row.state.setAttribute("aria-live", "polite");
-      row.remove = button("เอารูปนี้ออก", () => { rows = rows.filter((other) => other !== row); dropRow(row); renderAdd(); }, "button--secondary");
+      const row = { prepared, uploaded: false, url: global.URL.createObjectURL(new Blob([prepared.small.bytes], { type: prepared.format === "jpeg" ? "image/jpeg" : "image/webp" })) };
+      row.node = make("li", "admin-gallery__new"); row.state = make("p", "admin-gallery__new-state"); row.state.setAttribute("aria-live", "polite");
+      row.remove = button("เอาออก", () => { rows = rows.filter((other) => other !== row); dropRow(row); renderAdd(); }, "button--secondary");
       row.remove.setAttribute("aria-label", "เอารูป " + name + " ออก");
-      const image = make("img", "admin-gallery__thumb-img"), box = make("div", "admin-gallery__thumb"), body = make("div", "admin-gallery__new-body");
+      const image = make("img", "admin-gallery__thumb-img"), box = make("div", "admin-gallery__thumb");
       image.src = row.url; image.alt = "รูปที่เลือก " + name; box.append(image);
-      body.append(field("ชื่อภาพ *", row.title), field("คำบรรยาย", row.caption), row.state, row.remove);
-      row.node.append(box, body); rows.push(row); addForm.list.append(row.node);
-      row.title.addEventListener("input", () => { row.title.removeAttribute("aria-invalid"); });
+      row.node.append(box, row.state, row.remove); rows.push(row); addForm.list.append(row.node);
     }
     async function pickFiles(files) {
       if (busy) return;
-      const room = Math.min(BATCH, data.daily_left) - rows.length;
-      if (files.length > room) { addForm.result.show(room < BATCH - rows.length ? "วันนี้อัปโหลดได้อีก " + data.daily_left + " รูป กรุณาเลือกใหม่ให้น้อยลง" : "เลือกได้ครั้งละไม่เกิน " + BATCH + " รูป (เลือกเพิ่มได้อีก " + room + " รูป)", "error"); return; }
+      const free = MAX - rows.length, waiting = rows.filter((row) => !row.uploaded).length, quota = Math.max(0, data.daily_left - waiting);
+      if (files.length > Math.min(free, quota)) { addForm.result.show(quota < free ? "วันนี้อัปโหลดเพิ่มได้อีก " + quota + " รูป กรุณาเลือกให้น้อยลง" : "แกลเลอรีละไม่เกิน " + MAX + " รูป (เลือกเพิ่มได้อีก " + free + " รูป)", "error"); return; }
       busy = true; renderAdd();
       const refused = [];
       for (const [index, file] of files.entries()) {
@@ -237,63 +230,69 @@
       }
       busy = false; renderAdd();
       if (refused.length) addForm.result.show("ไม่ได้เพิ่ม " + refused.join(" · "), "error"); else addForm.result.hide();
-      const empty = rows.find((row) => !row.title.value); if (empty) empty.title.focus();
     }
-    async function find(row) {
-      try { const detail = await api.getGalleryDetail(token, { media_id: row.id }); row.revision = detail.revision; return detail; }
+    async function find() {
+      try { const detail = await api.getGalleryDetail(token, { media_id: draft.id }); draft.revision = detail.revision; return detail; }
       catch (error) { if (error && error.code === "NOT_FOUND") return null; throw error; }
     }
-    async function saveRow(row, publish, shared) {
-      if (!row.id) row.id = newId();
-      if (!row.revision) {
-        setState(row, "กำลังสร้างรายการ…");
-        try {
-          row.revision = (await api.createGalleryItem(token, { media_id: row.id, title_th: row.title.value.trim(), title_en: "", category: shared.category, related_place_id: shared.place, caption_th: row.caption.value.trim(), caption_en: "", credit: shared.credit, sort_order: "" })).revision;
-        } catch (error) { if (!(unsure(error) || error.code === "DUPLICATE_ID") || !(await find(row))) throw error; }
+    async function createGallery() {
+      const f = addForm;
+      if (draft && draft.revision) return;
+      if (!draft) draft = { id: newId(), revision: "" };
+      try {
+        draft.revision = (await api.createGalleryItem(token, { media_id: draft.id, title_th: f.name.value.trim(), title_en: "", category: f.category.value, related_place_id: f.place.value, caption_th: f.about.value.trim(), caption_en: "", credit: f.credit.value.trim(), sort_order: "" })).revision;
+      } catch (error) {
+        if ((unsure(error) || error.code === "DUPLICATE_ID") && await find()) return;
+        if (!unsure(error)) draft = null; // nothing was created: the text can be corrected
+        throw error;
       }
-      if (!row.uploaded) {
-        setState(row, "กำลังอัปโหลดรูป…");
-        try { await api.uploadGalleryImage(token, { media_id: row.id, format: row.prepared.format, large_b64: resize.toBase64(row.prepared.large.bytes), small_b64: resize.toBase64(row.prepared.small.bytes) }); }
-        catch (error) { if (!unsure(error) || !(await load()) || !photosOf(row.id).length) throw error; }
-        row.uploaded = true;
-      }
-      if (publish && !row.published) {
-        setState(row, "กำลังเผยแพร่…");
-        try { row.revision = (await api.updateGalleryItem(token, { media_id: row.id, expected_revision: row.revision, status: "published" })).revision; }
-        catch (error) { if (!(unsure(error) || ["CONFLICT", "INVALID_TRANSITION"].includes(error.code))) throw error; const detail = await find(row); if (!detail || detail.status !== "published") throw error; }
-        row.published = true;
-      }
-      setState(row, row.published ? "✓ เผยแพร่แล้ว" : "✓ บันทึกฉบับร่างแล้ว", "ok");
     }
-    async function saveRows(publish) {
+    async function uploadRow(row) {
+      setState(row, "กำลังอัปโหลด…");
+      try { await api.uploadGalleryImage(token, { media_id: draft.id, format: row.prepared.format, large_b64: resize.toBase64(row.prepared.large.bytes), small_b64: resize.toBase64(row.prepared.small.bytes) }); }
+      catch (error) {
+        // The same photo is never stored twice, so an unsure upload is simply sent once more by "ลองใหม่".
+        setState(row, "✕ " + messageOf(error), "error"); throw error;
+      }
+      row.uploaded = true; setState(row, "✓ อัปโหลดแล้ว", "ok");
+    }
+    async function publishGallery() {
+      try { await api.updateGalleryItem(token, { media_id: draft.id, expected_revision: draft.revision, status: "published" }); }
+      catch (error) {
+        if (!unsure(error) && !["CONFLICT", "INVALID_TRANSITION"].includes(error.code)) throw error;
+        const detail = await find();
+        if (!detail || detail.status !== "published") throw error;
+      }
+    }
+    async function saveAll(publish) {
       if (busy) return;
-      const f = addForm, shared = { category: f.category.value, place: f.place.value, credit: f.credit.value.trim() };
-      const blank = rows.find((row) => !row.id && !row.title.value.trim());
-      if (blank) { rows.forEach((row) => { if (!row.title.value.trim()) row.title.setAttribute("aria-invalid", "true"); }); f.result.show("กรุณาใส่ชื่อภาพให้ครบทุกรูป", "error"); blank.title.focus(); return; }
-      if (!shared.category) { f.result.show("กรุณาเลือกหมวดหมู่", "error"); f.category.focus(); return; }
-      const todo = rows.filter((row) => !isDone(row, publish));
-      let failed = 0, stopped = null;
+      const f = addForm, name = f.name.value.trim();
+      if (!name) { f.name.setAttribute("aria-invalid", "true"); f.result.show("กรุณาใส่ชื่อแกลเลอรี", "error"); f.name.focus(); return; }
+      if (!f.category.value) { f.result.show("กรุณาเลือกหมวดหมู่", "error"); f.category.focus(); return; }
+      if (!rows.length) { f.result.show("กรุณาเลือกรูปอย่างน้อย 1 รูป", "error"); f.pick.input.focus(); return; }
+      let failed = 0, stopped = null, problem = null;
       busy = true; renderAdd();
-      for (const [index, row] of todo.entries()) {
-        if (stopped) { setState(row, "ยังไม่ได้ส่ง"); failed += 1; continue; }
-        f.result.show("กำลังบันทึกรูป " + (index + 1) + " จาก " + todo.length + " กรุณาอย่าปิดหน้านี้", "info");
-        try { await saveRow(row, publish, shared); }
-        catch (error) {
-          warn("save", error); failed += 1; setState(row, "✕ " + messageOf(error), "error");
-          if (error && error.code === "VALIDATION_ERROR" && !row.revision) row.id = ""; // nothing was created: the text can be corrected
-          if (error && STOP.includes(error.code)) stopped = error;
+      try {
+        f.result.show("กำลังสร้างแกลเลอรี…", "info");
+        await createGallery();
+        const todo = rows.filter((row) => !row.uploaded);
+        for (const [index, row] of todo.entries()) {
+          if (stopped) { setState(row, "ยังไม่ได้ส่ง"); failed += 1; continue; }
+          f.result.show("กำลังอัปโหลดรูป " + (index + 1) + " จาก " + todo.length + " กรุณาอย่าปิดหน้านี้", "info");
+          try { await uploadRow(row); } catch (error) { warn("upload", error); failed += 1; if (error && STOP.includes(error.code)) stopped = error; }
+          renderAdd();
         }
-        renderAdd();
-      }
+        if (publish && !failed) { f.result.show("กำลังเผยแพร่…", "info"); await publishGallery(); }
+      } catch (error) { warn("save", error); problem = error; }
       busy = false;
-      if (!failed) { showList((publish ? "เผยแพร่แล้ว " : "บันทึกฉบับร่างแล้ว ") + rows.length + " รูป" + (publish ? " ขึ้นเว็บทันที" : " เปิดรายการเพื่อเผยแพร่ภายหลังได้"), "ok"); return; }
+      if (!failed && !problem) { showList("แกลเลอรี “" + name + "” " + rows.length + " รูป " + (publish ? "เผยแพร่แล้ว ขึ้นเว็บทันที" : "บันทึกเป็นฉบับร่างแล้ว"), "ok"); return; }
       await load(); renderAdd();
-      f.result.show("สำเร็จ " + (todo.length - failed) + " รูป ไม่สำเร็จ " + failed + " รูป" + (stopped ? " · " + messageOf(stopped) : " กดลองใหม่เพื่อทำเฉพาะรูปที่ยังไม่เสร็จ") + (isPhone() && !stopped ? " " + PHONE_HINT : ""), "error");
+      f.result.show(problem ? "ยังไม่เสร็จ: " + messageOf(problem) : "อัปโหลดสำเร็จ " + rows.filter((row) => row.uploaded).length + " รูป ไม่สำเร็จ " + failed + " รูป" + (publish ? " จึงยังไม่เผยแพร่" : "") + (stopped ? " · " + messageOf(stopped) : " กดลองใหม่ หรือเอารูปที่มีปัญหาออก") + (isPhone() && !stopped ? " " + PHONE_HINT : ""), "error");
     }
-    const unsaved = () => !nodes.addView.hidden && rows.some((row) => !row.uploaded);
+    const unsaved = () => !nodes.addView.hidden && Boolean(rows.length || addForm && addForm.name.value.trim());
     function mayLeave() {
       if (busy) return false;
-      return !unsaved() || global.confirm(rows.some((row) => row.id) ? "ยังมีรูปที่บันทึกไม่เสร็จ รายการที่สร้างไว้แล้วจะอยู่เป็นฉบับร่างและเพิ่มรูปภายหลังได้ ต้องการออกหรือไม่?" : "รูปที่เลือกไว้ยังไม่ได้บันทึก ต้องการออกหรือไม่?");
+      return !unsaved() || global.confirm(draft ? "แกลเลอรีนี้ยังบันทึกไม่เสร็จ ส่วนที่บันทึกแล้วอยู่เป็นฉบับร่างในรายการ เปิดมาเพิ่มรูปต่อได้ ต้องการออกหรือไม่?" : "แกลเลอรีนี้ยังไม่ได้บันทึก ต้องการออกหรือไม่?");
     }
 
     // ---- order ----
@@ -302,7 +301,7 @@
       if (busy || !data) return;
       const expected = data.published.map((item) => item.media_id);
       let order = data.published.slice();
-      const result = resultBox(), list = make("ol", "admin-gallery__order"), title = make("h2", "", "จัดลำดับภาพบนเว็บ"), head = make("div", "content-toolbar"), actions = make("div", "content-toolbar");
+      const result = resultBox(), list = make("ol", "admin-gallery__order"), title = make("h2", "", "จัดลำดับแกลเลอรีบนเว็บ"), head = make("div", "content-toolbar"), actions = make("div", "content-toolbar");
       title.tabIndex = -1;
       const changed = () => order.some((item, index) => item.media_id !== expected[index]);
       const save = button("บันทึกลำดับ", async () => {
@@ -340,104 +339,47 @@
         save.disabled = busy || !changed(); back.disabled = busy;
       }
       head.append(title, back); actions.append(save);
-      nodes.orderView.replaceChildren(head, make("p", "", "แสดงเฉพาะรายการที่เผยแพร่ ภาพที่เพิ่มใหม่จะต่อท้าย"), result.node, list, actions);
+      nodes.orderView.replaceChildren(head, make("p", "", "แสดงเฉพาะแกลเลอรีที่เผยแพร่ แกลเลอรีใหม่จะต่อท้าย ส่วนลำดับรูปข้างในจัดได้เมื่อเปิดแกลเลอรีนั้น"), result.node, list, actions);
       nodes.listView.hidden = true; nodes.orderView.hidden = false; notice.hide(); render(); title.focus();
     }
 
-    // ---- photo box in the editor ----
+    // ---- photos of one gallery, under the editor (outside its form, so form styles and a text save leave it alone) ----
 
-    function closePanel() { if (panel && panel.url) global.URL.revokeObjectURL(panel.url); panel = null; nodes.panel.hidden = true; nodes.panel.replaceChildren(); }
-    function openPanel(record) {
-      if (panel && panel.picked && record && panel.record.media_id === record.media_id) { panel.record = record; renderPanel(); return; } // text saved while a new photo waits
-      closePanel();
-      if (!record || record.media_type !== "image") return;
-      const p = panel = { record, picked: null, url: "", result: resultBox() };
-      nodes.panel.hidden = false; renderPanel();
-      if (!data) load().then(() => { if (panel === p) renderPanel(); if (options.onPhotos) options.onPhotos(); });
+    function closePhotos() {
+      if (!section) return;
+      if (section.component) section.component.destroy();
+      section.root.remove(); section = null; nodes.photos.hidden = true;
     }
-    function drop(p) { if (p.url) global.URL.revokeObjectURL(p.url); p.url = ""; p.picked = null; }
-    function renderPanel() {
-      const p = panel, id = p.record.media_id, photos = photosOf(id), closed = ["archived", "deleted"].includes(p.record.status), live = p.record.status === "published";
-      const body = [make("h3", "", "รูปภาพ")], tools = make("div", "content-toolbar");
-      nodes.panel.setAttribute("aria-busy", String(busy));
-      if (p.picked) {
-        const image = make("img", "admin-gallery__preview"); image.src = p.url; image.alt = "ตัวอย่างรูปใหม่";
-        body.push(make("p", "", "ตัวอย่างรูปใหม่ (ยังไม่ได้บันทึก)"), image);
-        tools.append(button("ใช้รูปนี้", usePicked), button("ยกเลิก", () => { drop(p); p.result.hide(); renderPanel(); }, "button--secondary"));
-      } else {
-        if (photos.length) { const image = photoImage(photos[0], p.record.title_th || ""); image.className = "admin-gallery__preview"; body.push(image); }
-        else if (data) { const empty = make("p", "", "ยังไม่มีรูปที่อัปโหลด"); body.push(empty); if (!id.startsWith("gal-")) approvedPhotos().then((map) => { if (panel === p && map.has(id) && empty.isConnected) empty.textContent = "ใช้ภาพที่มากับเว็บอยู่ อัปโหลดรูปใหม่แทนได้"; }); }
-        else body.push(make("p", "", "กำลังโหลดรูป…"));
-        if (canWrite && data) {
-          if (photos.length > 1) {
-            body.push(make("p", "admin-uploads__alert", "เปลี่ยนรูปยังไม่เสร็จ เว็บยังแสดงรูปเก่าอยู่"));
-            tools.append(button("ใช้รูปใหม่และลบรูปเก่า", () => run(finishReplace)));
-          } else if (!closed && data.enabled) { const pick = picker(photos.length ? "เปลี่ยนรูป" : "เลือกรูป", false, choose); pick.enable(!busy); tools.append(pick.label); }
-          if (photos.length && !live) tools.append(button("ลบไฟล์รูป", removePhoto, "button--secondary"));
-          if (!data.enabled && !closed) body.push(make("p", "", MESSAGES.UPLOAD_DISABLED));
-          if (live && photos.length) body.push(make("p", "content-hint", "เปลี่ยนรูปแล้วขึ้นเว็บทันที ถ้าต้องการลบไฟล์รูป ให้ซ่อนรายการก่อน"));
-        }
-      }
-      if (busy) tools.querySelectorAll("button").forEach((node) => { node.disabled = true; });
-      body.push(tools, p.result.node); nodes.panel.replaceChildren(...body);
+    function openPhotos(record) {
+      const closed = ["archived", "deleted"].includes(record.status), key = record.media_id + (closed ? "|closed" : "");
+      if (record.media_type !== "image" || !canWrite) { closePhotos(); return; }
+      if (section && section.key === key) return;
+      closePhotos();
+      const own = section = { key, id: record.media_id, root: make("section"), component: null };
+      nodes.photos.replaceChildren(own.root); nodes.photos.hidden = false;
+      global.TakhunAdminGalleryUploads.init({ root: own.root, api, resize, token, mediaId: record.media_id, archived: closed, mediaOrigin: mediaOrigin() })
+        .then((component) => { if (section === own) own.component = component; else component.destroy(); });
     }
-    async function run(operation) {
-      if (busy || !panel) return;
-      const p = panel; busy = true; renderPanel();
-      try { await operation(p); }
-      catch (error) { warn("photo", error); const loaded = await load(); p.result.show(unsure(error) ? loaded ? "ไม่แน่ใจผล · โหลดรูปล่าสุดให้แล้ว กรุณาตรวจก่อนทำอีกครั้ง" : "ไม่แน่ใจผล · กรุณาเปิดหน้านี้ใหม่เพื่อตรวจ" : messageOf(error), unsure(error) ? "warn" : "error"); }
-      busy = false; if (panel === p) renderPanel(); if (options.onPhotos) options.onPhotos();
-    }
-    function choose(files) {
-      return run(async (p) => {
-        drop(p); p.result.show("กำลังเตรียมรูป…", "info");
-        let prepared;
-        try { prepared = await resize.prepare(files[0]); } catch (error) { p.result.show(error && error.code && error.message || "เปิดรูปนี้ไม่ได้", "error"); return; }
-        p.picked = prepared; p.url = global.URL.createObjectURL(new Blob([prepared.large.bytes], { type: prepared.format === "jpeg" ? "image/jpeg" : "image/webp" })); p.result.hide();
-      });
-    }
-    // The new photo is stored first; the site keeps the old one until the old one is removed.
-    async function finishReplace(p) {
-      const id = p.record.media_id;
-      while (photosOf(id).length > 1) {
-        const ids = photosOf(id).map((photo) => photo.upload_id);
-        await api.deleteGalleryUpload(token, { media_id: id, upload_id: ids[0], expected_ids: ids });
-        if (!(await load())) throw { code: "OUTCOME_UNKNOWN" };
-      }
-      p.result.show("เปลี่ยนรูปแล้ว" + (p.record.status === "published" ? " ขึ้นเว็บทันที" : ""), "ok");
-    }
-    function usePicked() {
-      return run(async (p) => {
-        const picked = p.picked, id = p.record.media_id;
-        p.result.show("กำลังอัปโหลด… อาจใช้เวลาถึง 1 นาที กรุณาอย่าปิดหน้านี้", "info");
-        const response = await api.uploadGalleryImage(token, { media_id: id, format: picked.format, large_b64: resize.toBase64(picked.large.bytes), small_b64: resize.toBase64(picked.small.bytes) });
-        drop(p);
-        if (!(await load())) throw { code: "OUTCOME_UNKNOWN" };
-        if (response.duplicate && photosOf(id).length === 1) { p.result.show("รูปนี้ใช้อยู่แล้ว", "info"); return; }
-        await finishReplace(p);
-      });
-    }
-    function removePhoto() {
-      if (busy || !global.confirm("ลบไฟล์รูปนี้ออกจากระบบถาวร? ข้อมูลรายการยังอยู่ และเพิ่มรูปใหม่ได้")) return;
-      return run(async (p) => {
-        const id = p.record.media_id, ids = photosOf(id).map((photo) => photo.upload_id);
-        await api.deleteGalleryUpload(token, { media_id: id, upload_id: ids[0], expected_ids: ids });
-        await load(); p.result.show("ลบไฟล์รูปแล้ว", "ok");
-      });
-    }
+    const snapshot = () => section && section.component ? section.component.snapshot() : null;
 
     nodes.add.addEventListener("click", openAdd);
     nodes.order.addEventListener("click", openOrder);
-    global.addEventListener("beforeunload", (event) => { if (busy || unsaved() || panel && panel.picked) { event.preventDefault(); event.returnValue = ""; } });
+    global.addEventListener("beforeunload", (event) => { if (busy || unsaved()) { event.preventDefault(); event.returnValue = ""; } });
     renderBar();
     const ready = load();
     return Object.freeze({
-      ready, placesReady, load, decorate, openPanel, closePanel, placeName,
+      ready, placesReady, load, decorate, openPhotos, closePhotos, placeName,
+      scrollToPhotos: () => nodes.photos.scrollIntoView(),
       hideNotice: () => notice.hide(),
       busy: () => busy,
-      picked: () => Boolean(panel && panel.picked),
-      // Can the item be published? An uploaded photo or one that ships with the site; unknown (not loaded) = let the server decide.
-      hasPhoto: async (id) => !data || photosOf(id).length > 0 || !id.startsWith("gal-") && (await approvedPhotos()).has(id)
+      photosBusy: () => Boolean((snapshot() || {}).busy),
+      photosDirty: () => Boolean((snapshot() || {}).dirty),
+      // Can the gallery be published? An uploaded photo or one that ships with the site; unknown (not loaded) = let the server decide.
+      async hasPhoto(id) {
+        const open = section && section.id === id ? snapshot() : null;
+        if (open && open.loaded ? open.items.length : !data || galleryOf(id)) return true;
+        return !id.startsWith("gal-") && (await approvedPhotos()).has(id);
+      }
     });
   }
 

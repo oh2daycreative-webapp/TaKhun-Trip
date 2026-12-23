@@ -192,6 +192,10 @@
     let viewerState = createViewerState();
     let viewerIndex = -1;
     let places = [];
+    let album = []; // photos of the open gallery, main photo first
+    let albumIndex = 0;
+    const viewerCount = global.document.querySelector("[data-gallery-viewer-count]");
+    const viewerNav = global.document.querySelector(".gallery-viewer__nav");
 
     function currentLang() { return global.TakhunI18n?.getCurrentLang?.() || "th"; }
     function setPrimaryState(name) { setPageState(stateNodes, name); }
@@ -227,7 +231,8 @@
       const fallbackFactory = () => fallbackMedia(name);
       if (global.TakhunMedia?.renderImage) global.TakhunMedia.renderImage(media, { mediaId: global.TakhunMedia.mediaIdFor("gallery", item.media_id), type: "gallery", role: "gallery", className: "gallery-card__image", fallbackAlt: localized(item, "alt_text", lang) || format("gallery.image_alt", { name }), loading: "lazy", sizes: "(min-width: 1080px) 33vw, (min-width: 640px) 50vw, 100vw", lang, fallbackFactory });
       else media.append(fallbackFactory());
-      media.append(make("span", "gallery-card__badge", t(type === "video" ? "gallery.video_label" : "gallery.image_label")));
+      const badge = make("span", "gallery-card__badge", t(type === "video" ? "gallery.video_label" : "gallery.image_label"));
+      media.append(badge);
       const content = make("div", "gallery-card__content");
       content.append(make("h2", "gallery-card__title", name));
       if (caption) content.append(make("p", "gallery-card__caption", caption));
@@ -241,6 +246,16 @@
       open.type = "button";
       open.addEventListener("click", () => openViewer(index, open));
       actions.append(open);
+      if (type === "image" && global.TakhunMedia?.galleryPhotoCounts) {
+        global.TakhunMedia.galleryPhotoCounts().then((counts) => {
+          const count = counts.get(String(item.media_id).toLowerCase()) || 0;
+          if (count < 2) return;
+          badge.textContent = format("gallery.photo_count", { count });
+          open.textContent = t("gallery.view_gallery");
+        });
+        // The other photos are asked for as soon as the visitor shows interest, so the viewer opens with them sooner.
+        for (const name of ["pointerenter", "focus"]) open.addEventListener(name, () => { global.TakhunMedia.galleryAlbum(item.media_id); }, { once: true });
+      }
       if (validatePlaceIdForLink(item.related_place_id)) {
         const related = make("a", "button button--ghost", t("gallery.view_related_place"));
         related.href = relatedPlaceUrl(item.related_place_id);
@@ -283,10 +298,31 @@
       } else {
         const link = make("a", "button button--primary", t("gallery.external_video")); link.href = safeExternalUrl(mediaUrl); link.target = "_blank"; link.rel = "noopener noreferrer"; viewerMedia.append(link);
       }
+      album = []; albumIndex = 0; renderPosition();
+      if (viewerState.mode === "image") loadAlbum(item);
       viewer.hidden = false;
       root.classList.add("has-modal");
       if (main) { main.setAttribute("aria-hidden", "true"); if ("inert" in main) main.inert = true; }
       closeButton.focus();
+    }
+
+    // The viewer opens with the main photo at once; the rest of the gallery follows.
+    function loadAlbum(item) {
+      const media = global.TakhunMedia;
+      if (!media?.galleryAlbum) return;
+      const current = () => viewerState.isOpen && viewerState.item?.media_id === item.media_id;
+      media.galleryPhotoCounts().then((counts) => { if (current() && !album.length && counts.get(String(item.media_id).toLowerCase()) > 1) viewerCount.textContent = t("gallery.loading_photos"); });
+      media.galleryAlbum(item.media_id).then((photos) => { if (!current()) return; album = photos; renderPosition(); if (photos.length) showCaption(); });
+    }
+    function renderPosition() {
+      const many = album.length > 1;
+      viewerNav.hidden = !many;
+      viewerCount.textContent = many ? format("gallery.photo_position", { number: albumIndex + 1, total: album.length }) : "";
+      if (many) { const next = new global.Image(); next.src = `${new URL(String(APP_CONFIG.MEDIA_ORIGIN)).origin}/${album[(albumIndex + 1) % album.length].key_large}`; }
+    }
+    function showCaption() {
+      const lang = currentLang(), photo = album[albumIndex], own = photo ? (lang === "en" && photo.caption_en) || photo.caption_th : "";
+      viewerCaption.textContent = own || localized(viewerState.item, "caption", lang);
     }
 
     function closeViewer(restoreFocus = true) {
@@ -301,7 +337,13 @@
       if (restoreFocus && focusTarget?.focus) focusTarget.focus();
     }
 
-    function moveViewer(offset) { if (!records.length) return; const next = (viewerIndex + offset + records.length) % records.length; const focusTarget = viewerState.returnFocus; closeViewer(false); openViewer(next, focusTarget); }
+    function moveViewer(offset) {
+      if (album.length < 2) return;
+      albumIndex = (albumIndex + offset + album.length) % album.length;
+      const lang = currentLang(), name = viewerTitle.textContent;
+      global.TakhunMedia.renderUploadedImage(viewerMedia, album[albumIndex], { loading: "eager", sizes: "(min-width: 1280px) 72rem, 90vw", lang, fallbackAlt: format("gallery.image_alt", { name }), onError: () => viewerMedia.replaceChildren(fallbackMedia(name, "gallery.media_load_failed")) });
+      renderPosition(); showCaption();
+    }
 
     async function fetchRecords() {
       const parsed = parseGalleryFilters(global.location.search);

@@ -25,7 +25,8 @@ const backend = createBackend({ placeId: "BTK-001", admins: ADMINS, extraSheets:
   row({ media_id: "GAL-001", title_th: "บรรยากาศบ้านตาขุน", category: "place", status: "published" }),
   row({ media_id: "GAL-OLD", title_th: "ภาพเก่า", category: "dam_lake", status: "archived" })] } } });
 const call = (role, action, payload) => JSON.parse(backend.handle(JSON.stringify({ action, token: TOKENS[role], payload })));
-const pub = () => JSON.parse(backend.handleGet({ action: "getGalleryUploads" })).data.covers;
+const pubAll = () => JSON.parse(backend.handleGet({ action: "getGalleryUploads" })).data;
+const pub = () => pubAll().covers;
 const items = () => backend.table("gallery");
 const byTitle = (title) => items().find((r) => r.title_th === title);
 const active = (id) => backend.table("media_uploads").filter((r) => r.entity_type === "gallery" && r.entity_id === id && r.status === "active");
@@ -78,19 +79,20 @@ const server = http.createServer((request, response) => {
     assert.equal(call("reviewer", "adminUploadGalleryImage", { media_id: "GAL-001", ...files }).error.code, "FORBIDDEN");
     assert.equal(call("reviewer", "adminReorderGallery", { expected: ["GAL-001"], order: ["GAL-001"] }).error.code, "FORBIDDEN");
     assert.equal(call("editor", "adminUploadGalleryImage", { media_id: "GAL-OLD", ...files }).error.code, "NOT_FOUND");
-    assert.equal(call("editor", "adminUploadGalleryImage", { media_id: id, ...files }).error.message, "ไม่พบรายการแกลเลอรีหรือรูปนี้");
+    assert.equal(call("editor", "adminUploadGalleryImage", { media_id: id, ...files }).error.message, "ไม่พบแกลเลอรีหรือรูปนี้");
     assert.equal(backend.objects.size, 0);
     const made = call("editor", "createGalleryItem", { media_id: id, ...fields }); assert.equal(made.data.status, "draft");
     assert.equal(call("editor", "updateGalleryItem", { media_id: id, expected_revision: made.data.revision, status: "published" }).ok, false);
     assert.equal(call("editor", "adminUploadGalleryImage", { media_id: id, ...files }).ok, true);
     assert.deepEqual(pub(), {}, "a draft is not public");
     assert.equal(call("editor", "updateGalleryItem", { media_id: id, expected_revision: made.data.revision, status: "published" }).ok, true);
-    assert.match(pub()[id].key_large, new RegExp(`^uploads/gallery/${id}/[a-f0-9]{32}-1600\\.webp$`));
+    assert.deepEqual(pubAll().counts, { [id]: 1 }); assert.match(pub()[id].key_large, new RegExp(`^uploads/gallery/${id}/[a-f0-9]{32}-1600\\.webp$`));
     assert.equal(call("editor", "adminReorderGallery", { expected: [id, "GAL-001"], order: ["GAL-001", id] }).error.code, "CONFLICT");
     assert.equal(call("editor", "adminReorderGallery", { expected: ["GAL-001", id], order: ["GAL-001"] }).error.code, "VALIDATION_ERROR");
     assert.deepEqual(items().map((r) => r.sort_order), ["", "", ""]);
-    const list = call("reviewer", "adminGetGalleryUploads", {}).data;
-    assert.deepEqual([list.can_write, list.daily_left, list.items.length, list.published.map((p) => p.media_id)], [false, 99, 1, ["GAL-001", id]]);
+    const list = call("reviewer", "adminGetGalleryOverview", {}).data;
+    assert.deepEqual([list.can_write, list.daily_left, list.galleries.map((g) => [g.media_id, g.count]), list.published.map((p) => p.media_id)], [false, 99, [[id, 1]], ["GAL-001", id]]);
+    assert.equal(call("reviewer", "adminGetGalleryUploads", { media_id: id }).data.limits.per_gallery, 20);
     assert.equal(call("editor", "deleteGalleryItem", { media_id: id, expected_revision: call("editor", "adminGetGalleryDetail", { media_id: id }).data.revision }).ok, true);
     assert.deepEqual(pub(), {}, "a deleted item is not public");
   });
@@ -123,108 +125,103 @@ const server = http.createServer((request, response) => {
       const admin = async (options) => { await open("/admin/gallery.html", options); await until(`document.querySelector(".content-card .admin-gallery__thumb") && !document.querySelector(".content-card .admin-gallery__thumb").textContent.includes("กำลังโหลด")`); };
       const press = (text, scope = "main") => run(`[...document.querySelectorAll(${JSON.stringify(scope + " button")})].find((b) => b.textContent === ${JSON.stringify(text)} && b.offsetParent).click()`);
       const pick = (scope, files) => run(`(async () => { const dt = new DataTransfer(); for (const [i, [c, w, h]] of ${JSON.stringify(files)}.entries()) { const k = document.createElement("canvas"); k.width = w || 1800; k.height = h || 1200; const x = k.getContext("2d"); x.fillStyle = c; x.fillRect(0, 0, k.width, k.height); x.fillStyle = "#fff"; x.fillRect(200, 200, 500, 300); dt.items.add(new File([await new Promise((r) => k.toBlob(r, "image/jpeg", .9))], i + ".jpg", { type: "image/jpeg" })); } const input = document.querySelector("${scope} input[type=file]"); input.files = dt.files; input.dispatchEvent(new Event("change")); })()`);
-      const ADD = "[data-gallery-add-view]", PANEL = "[data-gallery-photo]";
+      const ADD = "[data-gallery-add-view]", PHOTOS = "[data-gallery-photos-host] .admin-uploads";
       const idle = `document.querySelector("${ADD}").getAttribute("aria-busy") === "false"`;
       const rows = (n) => until(`document.querySelectorAll(".admin-gallery__new").length === ${n} && ${idle}`);
-      const titles = (names) => run(`${JSON.stringify(names)}.forEach((t, i) => { const f = document.querySelectorAll("${ADD} [data-role=title]")[i]; if (!f.disabled) { f.value = t; f.dispatchEvent(new Event("input")); } })`);
+      const fill = (values) => run(`Object.entries(${JSON.stringify(values)}).forEach(([n, v]) => { const f = document.querySelector("[name=new_" + n + "]"); f.value = v; f.dispatchEvent(new Event("input", { bubbles: true })); })`);
       const states = () => run(`[...document.querySelectorAll(".admin-gallery__new-state")].map((n) => n.textContent)`);
-      const result = (scope) => run(`document.querySelector("${scope} .admin-uploads__result-text").textContent`);
-      const listed = () => until(`!document.querySelector("[data-gallery-list-view]").hidden && document.querySelector("[data-gallery-photo-notice] .admin-uploads__result") && !document.querySelector("[data-gallery-photo-notice] .admin-uploads__result").hidden`);
-      const edit = async (title) => { await until(`[...document.querySelectorAll(".content-card h3")].some((n) => n.textContent === ${JSON.stringify(title)})`); await run(`[...document.querySelectorAll(".content-card")].find((c) => c.querySelector("h3").textContent === ${JSON.stringify(title)}).querySelector("button").click()`); await until(`!document.querySelector("${PANEL}").hidden && document.querySelector("${PANEL}").getAttribute("aria-busy") === "false"`); };
-      const panelIdle = `document.querySelector("${PANEL}").getAttribute("aria-busy") === "false"`;
+      const result = () => run(`document.querySelector("${ADD} .admin-uploads__result-text").textContent`);
+      const start = async () => { await press("สร้างแกลเลอรี"); await until(`!document.querySelector("${ADD}").hidden && ${idle}`); };
+      const listed = () => until(`!document.querySelector("[data-gallery-list-view]").hidden && !document.querySelector("[data-gallery-photo-notice] .admin-uploads__result").hidden`);
+      const photosIdle = `document.querySelector("${PHOTOS}") && document.querySelector("${PHOTOS}").getAttribute("aria-busy") === "false"`;
+      const edit = async (title) => { await until(`[...document.querySelectorAll(".content-card h3")].some((n) => n.textContent === ${JSON.stringify(title)})`); await run(`[...document.querySelectorAll(".content-card")].find((c) => c.querySelector("h3").textContent === ${JSON.stringify(title)}).querySelector("button").click()`); await until(`!document.querySelector("[data-gallery-editor-view]").hidden && document.querySelector("[data-gallery-identity]").textContent.startsWith(${JSON.stringify(title)})`); await settle(); };
+      const published = () => JSON.parse(backend.handleGet({ action: "getGallery" })).data.items.map((i) => i.media_id);
 
-      await test("admin: pick rules are checked before anything is sent", async () => {
-        await admin(); await press("เพิ่มภาพ"); await until(`!document.querySelector("${ADD}").hidden && ${idle}`);
-        await pick(ADD, Array(11).fill(["#c62828"])); await until(`document.querySelector("${ADD} .admin-uploads__result-text").textContent.includes("ไม่เกิน 10 รูป")`);
-        await pick(ADD, [["#c62828"], ["#2e7d32", 700, 500]]); await rows(1); assert.match(await result(ADD), /1\.jpg: รูปต้องกว้างอย่างน้อย 1000 px/);
-        await press("บันทึกและเผยแพร่"); assert.equal(await result(ADD), "กรุณาใส่ชื่อภาพให้ครบทุกรูป");
-        await titles(["เช้าที่เขื่อน"]); await press("บันทึกและเผยแพร่"); assert.equal(await result(ADD), "กรุณาเลือกหมวดหมู่");
+      await test("admin: a gallery needs a name, a category and a photo; photos have no name field; rules are checked before sending", async () => {
+        await admin(); await start(); assert.doesNotMatch(await run(`document.querySelector("${ADD}").innerText`), /ชื่อภาพ/);
+        await press("บันทึกและเผยแพร่"); assert.equal(await result(), "กรุณาใส่ชื่อแกลเลอรี");
+        await fill({ name: "เช้าที่เขื่อน" }); await press("บันทึกและเผยแพร่"); assert.equal(await result(), "กรุณาเลือกหมวดหมู่");
+        await fill({ category: "dam_lake" }); await press("บันทึกและเผยแพร่"); assert.equal(await result(), "กรุณาเลือกรูปอย่างน้อย 1 รูป");
+        await pick(ADD, Array(21).fill(["#c62828", 1000, 700])); await until(`document.querySelector("${ADD} .admin-uploads__result-text").textContent.includes("ไม่เกิน 20 รูป")`);
+        await pick(ADD, [["#c62828"], ["#2e7d32", 700, 500]]); await rows(1); assert.match(await result(), /1\.jpg: รูปต้องกว้างอย่างน้อย 1000 px/);
         assert.equal(log.includes("createGalleryItem"), false);
       });
-      await test("admin: 3 photos published in one go with shared category, place and credit", async () => {
-        await pick(ADD, [["#1565c0"], ["#6a1b9a", 1200, 1800]]); await rows(3); await titles(["เช้าที่เขื่อน", "ตลาดคลองแสง", "ป้ายงาน"]);
+      await test("admin: one gallery with 4 photos is published in one go", async () => {
+        await pick(ADD, [["#1565c0"], ["#6a1b9a", 1200, 1800], ["#2e7d32"]]); await rows(4);
         await until(`[...document.querySelector("[name=new_place]").options].some((o) => o.textContent === "เขื่อนรัชชประภา")`);
-        await run(`document.querySelector("[name=new_category]").value = "dam_lake"; document.querySelector("[name=new_place]").value = "BTK-001"; document.querySelector("[name=new_credit]").value = "ทีมงาน"`);
-        await settle(); assert.equal(await run(`getComputedStyle(document.querySelector("${ADD} .admin-uploads__pick")).opacity`), "1"); await shot("admin-add"); await press("บันทึกและเผยแพร่"); await listed();
-        assert.match(await run(`document.querySelector("[data-gallery-photo-notice]").textContent`), /เผยแพร่แล้ว 3 รูป/);
-        for (const title of ["เช้าที่เขื่อน", "ตลาดคลองแสง", "ป้ายงาน"]) { const item = byTitle(title); assert.deepEqual([item.status, item.category, item.related_place_id, item.credit, active(item.media_id).length], ["published", "dam_lake", "BTK-001", "ทีมงาน", 1]); assert.ok(pub()[item.media_id]); }
-        await until(`[...document.querySelectorAll(".content-card .admin-gallery__thumb-img")].filter((i) => i.naturalWidth).length >= 3`); await run("scrollTo(0,0)"); await shot("admin-list"); await run("scrollTo(0,400)"); await shot("admin-list-2");
+        await fill({ place: "BTK-001", credit: "ทีมงาน", about: "หมอกยามเช้าเหนือเขื่อน" }); await settle(); await run("scrollTo(0,0)"); await shot("admin-add"); await run(`document.querySelector(".admin-gallery__new-list").scrollIntoView({ behavior: "instant" })`); await shot("admin-add-2");
+        const before = items().length; await press("บันทึกและเผยแพร่"); await listed(); assert.equal(items().length, before + 1);
+        assert.equal(await run(`document.querySelector("[data-gallery-photo-notice] .admin-uploads__result-text").textContent`), "แกลเลอรี “เช้าที่เขื่อน” 4 รูป เผยแพร่แล้ว ขึ้นเว็บทันที");
+        const item = byTitle("เช้าที่เขื่อน"); assert.deepEqual([item.status, item.category, item.related_place_id, item.credit, item.caption_th, active(item.media_id).length, pubAll().counts[item.media_id]], ["published", "dam_lake", "BTK-001", "ทีมงาน", "หมอกยามเช้าเหนือเขื่อน", 4, 4]);
+        await until(`[...document.querySelectorAll(".admin-gallery__count")].some((n) => n.textContent === "4 รูป")`); await settle(); await run("scrollTo(0,500)"); await shot("admin-list");
       });
-      await test("admin: lost answers never make a second item; a refused photo does not stop the others; retry finishes it", async () => {
-        await press("เพิ่มภาพ"); await pick(ADD, [["#ef6c00"], ["#00838f"]]); await rows(2); await titles(["ผลไม้", "ล่องเรือ"]);
-        await run(`document.querySelector("[name=new_category]").value = "food_fruit"`);
-        lose.push("createGalleryItem", "adminUploadGalleryImage"); refuse.push(); const before = items().length;
-        await press("บันทึกฉบับร่าง"); await listed(); assert.equal(items().length, before + 2); assert.equal(active(byTitle("ผลไม้").media_id).length, 1); assert.equal(byTitle("ผลไม้").status, "draft");
-        await press("เพิ่มภาพ"); await pick(ADD, [["#4e342e"], ["#37474f"]]); await rows(2); await titles(["งานบุญ", "เด็กๆ"]);
-        await run(`document.querySelector("[name=new_category]").value = "activity_tradition"`);
-        refuse.push("adminUploadGalleryImage"); lose.push("updateGalleryItem"); await press("บันทึกและเผยแพร่");
-        await until(`${idle} && document.querySelector("${ADD} .admin-uploads__result-text").textContent.startsWith("สำเร็จ 1 รูป ไม่สำเร็จ 1 รูป")`);
-        assert.deepEqual(await states(), ["✕ เชื่อมต่อที่เก็บรูปไม่สำเร็จ กรุณาลองใหม่", "✓ เผยแพร่แล้ว"]); await shot("admin-add-failed");
-        const count = items().length; await press("ลองใหม่ (เผยแพร่)"); await listed(); assert.equal(items().length, count);
-        assert.deepEqual([byTitle("งานบุญ").status, byTitle("เด็กๆ").status], ["published", "published"]);
+      await test("admin: lost answers never make a second gallery or photo; a refused photo can be retried", async () => {
+        const before = items().length; await start(); await pick(ADD, [["#ef6c00"], ["#00838f"], ["#4e342e"]]); await rows(3); await fill({ name: "งานบุญ", category: "activity_tradition" });
+        lose.push("createGalleryItem", "adminUploadGalleryImage"); refuse.push("adminUploadGalleryImage"); await press("บันทึกและเผยแพร่");
+        await until(`${idle} && document.querySelector("${ADD} .admin-uploads__result-text").textContent.startsWith("อัปโหลดสำเร็จ 1 รูป ไม่สำเร็จ 2 รูป จึงยังไม่เผยแพร่")`);
+        assert.equal(byTitle("งานบุญ").status, "draft"); await shot("admin-add-failed"); assert.equal((await states())[2], "✓ อัปโหลดแล้ว");
+        lose.push("updateGalleryItem"); await press("ลองใหม่ (เผยแพร่)"); await listed(); assert.equal(items().length, before + 1);
+        assert.deepEqual([byTitle("งานบุญ").status, active(byTitle("งานบุญ").media_id).length], ["published", 3]);
       });
-      await test("admin: the old item gets a real photo; changing it removes the old file", async () => {
-        await edit("บรรยากาศบ้านตาขุน"); assert.doesNotMatch(await run(`document.querySelector("[data-gallery-editor-view]").innerText`), /GAL-001|ลำดับ|กำลังโหลด|: place/);
-        for (const color of ["#33691e", "#bf360c"]) {
-          const old = active("GAL-001")[0]; await pick(PANEL, [[color]]); await until(`${panelIdle} && document.querySelector("${PANEL}").textContent.includes("ตัวอย่างรูปใหม่")`);
-          await press("ใช้รูปนี้"); await until(`${panelIdle} && document.querySelector("${PANEL}").textContent.includes("เปลี่ยนรูปแล้ว ขึ้นเว็บทันที")`);
-          assert.equal(active("GAL-001").length, 1); if (old) { assert.notEqual(active("GAL-001")[0].key_large, old.key_large); assert.equal(backend.objects.has(old.key_large), false); }
-        }
-        assert.equal(pub()["GAL-001"].key_large, active("GAL-001")[0].key_large);
-        assert.equal(await run(`[...document.querySelectorAll("${PANEL} button")].some((b) => b.textContent === "ลบไฟล์รูป")`), false, "a published item keeps its photo");
-        await run("scrollTo(0,0)"); await shot("admin-edit");
+      await test("admin: a refused name can be corrected", async () => {
+        await start(); await pick(ADD, [["#37474f"]]); await rows(1); await fill({ name: "=ผิด", category: "food_fruit" }); await press("บันทึกฉบับร่าง"); await until(`${idle} && document.querySelector("${ADD} .admin-uploads__result-text").textContent.startsWith("ยังไม่เสร็จ")`);
+        assert.equal(await run(`document.querySelector("[name=new_name]").disabled`), false); await fill({ name: "ผลไม้" }); await press("บันทึกฉบับร่าง"); await listed(); assert.equal(byTitle("ผลไม้").status, "draft"); assert.equal(pub()[byTitle("ผลไม้").media_id], undefined);
       });
-      await test("admin: a change that stopped half way can be finished", async () => {
-        const id = byTitle("ผลไม้").media_id; assert.equal(call("editor", "adminUploadGalleryImage", { media_id: id, ...(await pair("#0d47a1")) }).ok, true);
-        assert.equal(call("editor", "adminUploadGalleryImage", { media_id: id, ...(await pair("#0d47a2")) }).error.code, "LIMIT_GALLERY"); const keep = active(id)[1].upload_id;
-        await admin(); await edit("ผลไม้"); await until(`document.querySelector("${PANEL}").textContent.includes("เปลี่ยนรูปยังไม่เสร็จ")`); await press("ใช้รูปใหม่และลบรูปเก่า");
-        await until(`${panelIdle} && document.querySelector("${PANEL}").textContent.includes("เปลี่ยนรูปแล้ว")`); assert.deepEqual(active(id).map((r) => r.upload_id), [keep]);
+      await test("admin: photos are added, ordered and deleted inside the gallery; saving the text leaves them alone", async () => {
+        await edit("บรรยากาศบ้านตาขุน"); await until(photosIdle); const text = await run(`document.querySelector("main").innerText`);
+        assert.doesNotMatch(text, /GAL-001|กำลังโหลด|: place|ลำดับ \n/); assert.match(text, /ชื่อแกลเลอรี \(ไทย\)/); assert.match(text, /สูงสุด 20 รูป/); assert.equal(await run(`document.querySelector("${PHOTOS}").closest(".admin-content-manager")`), null);
+        await pick(PHOTOS, [["#33691e"], ["#bf360c"]]); await until(`document.querySelectorAll(".admin-uploads__item").length === 2 && ${photosIdle}`); assert.equal(active("GAL-001").length, 2); assert.equal(pubAll().counts["GAL-001"], 2);
+        await run(`document.querySelectorAll(".admin-uploads__item")[1].querySelector("[data-role=cover]").click()`); await run(`(() => { const f = document.querySelector("[data-gallery-form]").elements; f.namedItem("category").value = "community_life"; f.namedItem("title_en").value = "Ban Ta Khun"; f.namedItem("title_en").dispatchEvent(new Event("input", { bubbles: true })); document.querySelector("[data-gallery-form]").requestSubmit(); })()`);
+        await until(`document.querySelector("[data-gallery-editor-status]").textContent === "บันทึกและโหลดข้อมูลล่าสุดแล้ว"`); assert.equal(items().find((r) => r.media_id === "GAL-001").category, "community_life");
+        await run(`document.querySelector(".admin-uploads__save").click()`); await until(`document.querySelector("${PHOTOS} .admin-uploads__result-text").textContent.includes("บันทึกลำดับ รูปหลัก และคำบรรยายแล้ว")`);
+        assert.equal(pub()["GAL-001"].key_large, active("GAL-001")[1].key_large); await run("scrollTo(0,0)"); await shot("admin-edit"); await press("ไปที่รูป"); await settle(); await shot("admin-edit-photos");
+        const first = active("GAL-001")[0]; await run(`document.querySelector(".admin-uploads__item [data-role=delete]").click()`); await until(`document.querySelector("${PHOTOS} .admin-uploads__result-text").textContent === "ลบรูปแล้ว"`); assert.equal(backend.objects.has(first.key_large), false);
+        await press("กลับรายการ"); await until(`!document.querySelector("[data-gallery-list-view]").hidden && [...document.querySelectorAll(".admin-gallery__count")].filter((n) => n.textContent === "1 รูป").length === 2`); assert.equal(await run(`document.querySelectorAll("${PHOTOS}").length`), 0);
       });
-      await test("admin: a draft photo file can be removed, and an item without a photo cannot be published", async () => {
-        await press("ลบไฟล์รูป"); await until(`${panelIdle} && document.querySelector("${PANEL}").textContent.includes("ลบไฟล์รูปแล้ว")`); assert.equal(active(byTitle("ผลไม้").media_id).length, 0);
-        await press("เผยแพร่"); await until(`document.querySelector("[data-gallery-editor-status]").textContent === "ยังไม่มีรูป กรุณาเลือกรูปก่อนเผยแพร่"`); assert.equal(byTitle("ผลไม้").status, "draft");
+      await test("admin: a gallery without photos cannot be published", async () => {
+        await edit("ผลไม้"); await until(photosIdle); await run(`document.querySelector(".admin-uploads__item [data-role=delete]").click()`); await until(`document.querySelector("${PHOTOS} .admin-uploads__result-text").textContent === "ลบรูปแล้ว"`);
+        await press("เผยแพร่"); await until(`document.querySelector("[data-gallery-editor-status]").textContent === "ยังไม่มีรูป กรุณาเพิ่มรูปก่อนเผยแพร่"`); assert.equal(byTitle("ผลไม้").status, "draft");
       });
-      await test("admin: saving the text keeps a picked photo; the place shows its name", async () => {
-        await admin(); await edit("ล่องเรือ"); await pick(PANEL, [["#880e4f"]]); await until(`${panelIdle} && document.querySelector("${PANEL}").textContent.includes("ตัวอย่างรูปใหม่")`);
-        await run(`(() => { const f = document.querySelector("[data-gallery-form]").elements.title_en; f.value = "Boat"; f.dispatchEvent(new Event("input", { bubbles: true })); document.querySelector("[data-gallery-form]").requestSubmit(); })()`);
-        await until(`document.querySelector("[data-gallery-editor-status]").textContent === "บันทึกและโหลดข้อมูลล่าสุดแล้ว"`); assert.equal(byTitle("ล่องเรือ").title_en, "Boat");
-        assert.ok(await run(`document.querySelector("${PANEL}").textContent.includes("ตัวอย่างรูปใหม่")`));
-        await admin(); await edit("เช้าที่เขื่อน"); await until(`document.querySelector("[data-gallery-place-current]").textContent === "เขื่อนรัชชประภา"`);
-      });
-      await test("admin: order is saved with buttons and shown on the site; a parallel change is reported, not overwritten", async () => {
+      await test("admin: gallery order is saved with buttons; a parallel change is reported, not overwritten", async () => {
         await admin(); await until(`!document.querySelector("[data-gallery-order]").hidden`); await press("จัดลำดับ"); const ids = () => run(`[...document.querySelectorAll(".admin-gallery__order-item")].map((n) => n.dataset.mediaId)`);
         const before = await ids(), last = before[before.length - 1]; await until(`[...document.querySelectorAll(".admin-gallery__order .admin-gallery__thumb-img")].every((i) => i.naturalWidth)`);
         await run(`document.querySelector('[data-media-id="${last}"] [data-role=top]').click()`); await run(`document.querySelector('[data-media-id="${before[0]}"] [data-role=down]').click()`);
-        assert.equal(await run(`document.activeElement.dataset.role`), "down"); const wanted = await ids(); assert.equal(wanted[0], last); await shot("admin-order");
-        await press("บันทึกลำดับ"); await listed(); assert.deepEqual(JSON.parse(backend.handleGet({ action: "getGallery" })).data.items.map((i) => i.media_id), wanted);
-        await until(`!document.querySelector("[data-gallery-order]").hidden`); await settle(); await press("จัดลำดับ"); const item = byTitle("ป้ายงาน");
-        assert.equal(call("editor", "updateGalleryItem", { media_id: item.media_id, expected_revision: call("editor", "adminGetGalleryDetail", { media_id: item.media_id }).data.revision, status: "hidden" }).ok, true);
+        assert.equal(await run(`document.activeElement.closest(".admin-gallery__order-item").dataset.mediaId`), before[0]); const wanted = await ids(); assert.equal(wanted[0], last); await shot("admin-order");
+        await press("บันทึกลำดับ"); await listed(); assert.deepEqual(published(), wanted);
+        await until(`!document.querySelector("[data-gallery-order]").hidden`); await settle(); await press("จัดลำดับ"); const item = byTitle("งานบุญ"), revision = () => call("editor", "adminGetGalleryDetail", { media_id: item.media_id }).data.revision;
+        assert.equal(call("editor", "updateGalleryItem", { media_id: item.media_id, expected_revision: revision(), status: "hidden" }).ok, true);
         await run(`document.querySelector(".admin-gallery__order-item [data-role=down]").click()`); await press("บันทึกลำดับ"); await until(`document.querySelector("[data-gallery-order-view] .admin-uploads__alert")`);
-        assert.deepEqual(JSON.parse(backend.handleGet({ action: "getGallery" })).data.items.map((i) => i.media_id), wanted.filter((id) => id !== item.media_id)); assert.equal((await ids()).length, wanted.length - 1);
+        assert.deepEqual(published(), wanted.filter((id) => id !== item.media_id)); assert.equal(call("editor", "updateGalleryItem", { media_id: item.media_id, expected_revision: revision(), status: "published" }).ok, true);
       });
-      await test("reviewer: sees the photos, no buttons", async () => {
+      await test("reviewer: sees the covers, no buttons", async () => {
         await admin({ role: "reviewer" }); assert.deepEqual(await run(`["[data-gallery-add]","[data-gallery-order]"].map((s) => document.querySelector(s).hidden)`), [true, true]);
-        await edit("เช้าที่เขื่อน"); assert.equal(await run(`document.querySelectorAll("${PANEL} button, ${PANEL} input").length`), 0); assert.ok(await run(`document.querySelector("${PANEL} img")`) !== null);
+        await edit("เช้าที่เขื่อน"); assert.equal(await run(`document.querySelectorAll("${PHOTOS}, [data-gallery-jump]:not([hidden])").length`), 0);
       });
-      await test("site: real photos in cards and viewer, no codes, places by name", async () => {
-        await open("/gallery.html"); await until(`document.querySelectorAll(".gallery-card").length === 5`); await run(`document.querySelector("[data-gallery-grid]").scrollIntoView({ behavior: "instant" })`);
-        await until(`document.querySelectorAll(".gallery-card [data-media-runtime=uploaded]").length >= 3`); await settle(); await shot("site");
-        const text = await run(`document.querySelector("main").innerText`); assert.doesNotMatch(text, /gallery\.categories|BTK-001|ไม่ใช้สื่อภายนอก/);
-        await until(`[...document.querySelector("[data-gallery-filter=related_place_id]").options].map((o) => o.textContent).join() === "ทุกสถานที่,เขื่อนรัชชประภา"`);
-        await run(`document.querySelector(".gallery-card__actions button").click()`); await until(`document.querySelector("[data-gallery-viewer-media] [data-media-runtime=uploaded]")`); await settle(); await shot("site-viewer");
-        await run(`document.querySelector("[data-gallery-viewer-close]").click(); (() => { const s = document.querySelector("[data-gallery-filter=related_place_id]"); s.value = "BTK-001"; s.dispatchEvent(new Event("change", { bubbles: true })); })()`); await until(`document.querySelectorAll(".gallery-card").length === 2`);
-        await open("/gallery.html?related_place_id=BTK-001"); await until(`document.querySelectorAll(".gallery-card").length === 2 && document.querySelector("[data-gallery-filter=related_place_id]").selectedOptions[0].textContent === "เขื่อนรัชชประภา"`);
+      await test("site: a card per gallery with its name and photo count; the viewer goes through that gallery only", async () => {
+        await open("/gallery.html"); await until(`document.querySelectorAll(".gallery-card").length === 3`); await run(`document.querySelector("[data-gallery-grid]").scrollIntoView({ behavior: "instant" })`);
+        await until(`document.querySelectorAll(".gallery-card [data-media-runtime=uploaded]").length === 3`); await settle(); await shot("site");
+        const text = await run(`document.querySelector("main").innerText`); assert.doesNotMatch(text, /gallery\.|BTK-001|ไม่ใช้สื่อภายนอก/);
+        const cards = await run(`[...document.querySelectorAll(".gallery-card")].map((c) => [c.querySelector("h2").textContent, c.querySelector(".gallery-card__badge").textContent, c.querySelector("button").textContent])`);
+        assert.deepEqual(cards.sort(), [["งานบุญ", "3 ภาพ", "ดูแกลเลอรี"], ["บรรยากาศบ้านตาขุน", "รูปภาพ", "ดูภาพ"], ["เช้าที่เขื่อน", "4 ภาพ", "ดูแกลเลอรี"]].sort());
+        const openCard = (name) => run(`[...document.querySelectorAll(".gallery-card")].find((c) => c.querySelector("h2").textContent === ${JSON.stringify(name)}).querySelector("button").click()`), counter = `document.querySelector("[data-gallery-viewer-count]").textContent`, src = `document.querySelector("[data-gallery-viewer-media] img").src`;
+        await openCard("เช้าที่เขื่อน"); await until(`${counter} === "ภาพที่ 1 จาก 4"`); assert.equal(await run(`document.querySelector("[data-gallery-viewer-title]").textContent`), "เช้าที่เขื่อน"); await settle(); await shot("site-viewer"); assert.equal(await run(`getComputedStyle(document.querySelector("[data-gallery-next]")).color`), "rgb(255, 255, 255)");
+        const seen = [await run(src)]; for (let i = 0; i < 3; i += 1) { await run(`document.querySelector("[data-gallery-next]").click()`); seen.push(await run(src)); }
+        assert.deepEqual(seen.map((u) => u.replace("https://media.example/", "")).sort(), active(byTitle("เช้าที่เขื่อน").media_id).map((r) => r.key_large).sort()); assert.equal(await run(counter), "ภาพที่ 4 จาก 4");
+        await run(`document.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowRight" }))`); assert.equal(await run(src), seen[0]); assert.equal(await run(`document.querySelector("[data-gallery-viewer-caption]").textContent`), "หมอกยามเช้าเหนือเขื่อน");
+        await run(`document.querySelector("[data-gallery-viewer-close]").click()`); await openCard("บรรยากาศบ้านตาขุน"); await settle(); assert.deepEqual(await run(`[document.querySelector(".gallery-viewer__nav").hidden, ${counter}]`), [true, ""]);
+        await run(`document.querySelector("[data-gallery-viewer-close]").click(); (() => { const s = document.querySelector("[data-gallery-filter=related_place_id]"); s.value = "BTK-001"; s.dispatchEvent(new Event("change", { bubbles: true })); })()`); await until(`document.querySelectorAll(".gallery-card").length === 1`);
+        await open("/gallery.html?related_place_id=BTK-001"); await until(`document.querySelectorAll(".gallery-card").length === 1 && document.querySelector("[data-gallery-filter=related_place_id]").selectedOptions[0].textContent === "เขื่อนรัชชประภา"`);
       });
-      await test("site: the uploads call fails: the page still works with placeholders", async () => {
-        uploadsDown = true; await open("/gallery.html?x=1"); await until(`document.querySelectorAll(".gallery-card").length === 5`); await settle(); uploadsDown = false;
-        assert.equal(await run(`document.querySelectorAll(".gallery-card [data-media-runtime=placeholder]").length`), 5);
+      await test("site: the uploads call fails: the page and the viewer still work with placeholders", async () => {
+        uploadsDown = true; await open("/gallery.html?x=1"); await until(`document.querySelectorAll(".gallery-card").length === 3`); await settle();
+        assert.equal(await run(`document.querySelectorAll(".gallery-card [data-media-runtime=placeholder]").length`), 3); await run(`document.querySelector(".gallery-card button").click()`); await settle(); uploadsDown = false;
+        assert.deepEqual(await run(`[document.querySelector("[data-gallery-viewer]").hidden, document.querySelector(".gallery-viewer__nav").hidden, document.querySelector("[data-gallery-viewer-count]").textContent]`), [false, true, ""]);
       });
       await test("360 px: no sideways scrolling", async () => {
         const fits = async () => assert.ok(await run("document.documentElement.scrollWidth <= innerWidth"), String(await run("document.documentElement.scrollWidth")));
-        await open("/gallery.html?y=1", { width: 360 }); await until(`document.querySelector(".gallery-card [data-media-runtime]")`); await fits();
-        await admin({ width: 360 }); await fits(); await shot("admin-list-360"); await press("เพิ่มภาพ"); await until(`!document.querySelector("${ADD}").hidden && ${idle}`); await pick(ADD, [["#c62828"]]); await rows(1); await fits(); await shot("admin-add-360");
-        await run(`document.querySelector(".admin-gallery__new").scrollIntoView({ behavior: "instant" })`); await shot("admin-add-row-360");
-        await admin({ width: 360 }); await until(`!document.querySelector("[data-gallery-order]").hidden`); await press("จัดลำดับ"); await fits(); await shot("admin-order-360");
+        await open("/gallery.html?y=1", { width: 360 }); await until(`document.querySelector(".gallery-card [data-media-runtime=uploaded]")`); await fits(); await run(`[...document.querySelectorAll(".gallery-card")].find((c) => c.querySelector("h2").textContent === "งานบุญ").querySelector("button").click()`); await until(`document.querySelector("[data-gallery-viewer-count]").textContent === "ภาพที่ 1 จาก 3"`); await settle(); await shot("site-viewer-360");
+        await admin({ width: 360 }); await fits(); await start(); await pick(ADD, [["#c62828"], ["#1565c0"], ["#2e7d32"]]); await rows(3); await fits(); await run("scrollTo(0,0)"); await shot("admin-add-360"); await run(`document.querySelector(".admin-gallery__new-list").scrollIntoView({ behavior: "instant" })`); await shot("admin-add-row-360");
+        await admin({ width: 360 }); await until(`!document.querySelector("[data-gallery-order]").hidden`); await press("จัดลำดับ"); await fits(); await admin({ width: 360 }); await edit("งานบุญ"); await until(photosIdle); await fits(); await run(`document.querySelector("${PHOTOS}").scrollIntoView({ behavior: "instant" })`); await shot("admin-edit-360");
       });
     });
   } finally { server.close(); }
