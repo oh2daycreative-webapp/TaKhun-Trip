@@ -195,6 +195,7 @@
     let album = []; // photos of the open gallery, main photo first
     let albumIndex = 0;
     const viewerCount = global.document.querySelector("[data-gallery-viewer-count]");
+    const viewerThumbs = global.document.querySelector("[data-gallery-viewer-thumbs]");
     const viewerNav = global.document.querySelector(".gallery-viewer__nav");
 
     function currentLang() { return global.TakhunI18n?.getCurrentLang?.() || "th"; }
@@ -298,7 +299,7 @@
       } else {
         const link = make("a", "button button--primary", t("gallery.external_video")); link.href = safeExternalUrl(mediaUrl); link.target = "_blank"; link.rel = "noopener noreferrer"; viewerMedia.append(link);
       }
-      album = []; albumIndex = 0; renderPosition();
+      album = []; albumIndex = 0; renderThumbs(); renderPosition();
       if (viewerState.mode === "image") loadAlbum(item);
       viewer.hidden = false;
       root.classList.add("has-modal");
@@ -312,10 +313,29 @@
       if (!media?.galleryAlbum) return;
       const current = () => viewerState.isOpen && viewerState.item?.media_id === item.media_id;
       media.galleryPhotoCounts().then((counts) => { if (current() && !album.length && counts.get(String(item.media_id).toLowerCase()) > 1) viewerCount.textContent = t("gallery.loading_photos"); });
-      media.galleryAlbum(item.media_id).then((photos) => { if (!current()) return; album = photos; renderPosition(); if (photos.length) showCaption(); });
+      media.galleryAlbum(item.media_id).then((photos) => { if (!current()) return; album = photos; renderThumbs(); renderPosition(); if (photos.length) showCaption(); });
+    }
+    // Small photos under the big one: a click shows that photo. The one on screen is marked and kept in view.
+    function renderThumbs() {
+      viewerThumbs.replaceChildren(); viewerThumbs.hidden = album.length < 2;
+      if (album.length < 2) return;
+      album.forEach((photo, index) => {
+        const button = make("button", "gallery-viewer__thumb");
+        button.type = "button";
+        button.setAttribute("aria-label", format("gallery.photo_position", { number: index + 1, total: album.length }));
+        global.TakhunMedia.renderUploadedImage(button, photo, { decorative: true, loading: "lazy", sizes: "6rem", lang: currentLang(), onError: () => button.replaceChildren(make("span", "", String(index + 1))) });
+        button.addEventListener("click", () => showPhoto(index));
+        viewerThumbs.append(button);
+      });
+    }
+    function markThumb() {
+      Array.from(viewerThumbs.children).forEach((button, index) => { if (index === albumIndex) button.setAttribute("aria-current", "true"); else button.removeAttribute("aria-current"); });
+      const thumb = viewerThumbs.children[albumIndex];
+      if (thumb) viewerThumbs.scrollLeft = thumb.offsetLeft - (viewerThumbs.clientWidth - thumb.offsetWidth) / 2;
     }
     function renderPosition() {
       const many = album.length > 1;
+      markThumb();
       viewerNav.hidden = !many;
       viewerCount.textContent = many ? format("gallery.photo_position", { number: albumIndex + 1, total: album.length }) : "";
       if (many) { const next = new global.Image(); next.src = `${new URL(String(APP_CONFIG.MEDIA_ORIGIN)).origin}/${album[(albumIndex + 1) % album.length].key_large}`; }
@@ -337,9 +357,10 @@
       if (restoreFocus && focusTarget?.focus) focusTarget.focus();
     }
 
-    function moveViewer(offset) {
-      if (album.length < 2) return;
-      albumIndex = (albumIndex + offset + album.length) % album.length;
+    function moveViewer(offset) { if (album.length > 1) showPhoto((albumIndex + offset + album.length) % album.length); }
+    function showPhoto(index) {
+      if (index === albumIndex || !album[index]) return;
+      albumIndex = index;
       const lang = currentLang(), name = viewerTitle.textContent;
       global.TakhunMedia.renderUploadedImage(viewerMedia, album[albumIndex], { loading: "eager", sizes: "(min-width: 1280px) 72rem, 90vw", lang, fallbackAlt: format("gallery.image_alt", { name }), onError: () => viewerMedia.replaceChildren(fallbackMedia(name, "gallery.media_load_failed")) });
       renderPosition(); showCaption();
