@@ -167,8 +167,9 @@
   }
 
   // Uploaded place photos (task 13): without a place id the published covers of every place, with one the cover and
-  // gallery of that place. A short timeout: the page never waits on it (media.js upgrades images when it answers).
-  const UPLOADS_TIMEOUT_MS = 4000;
+  // gallery of that place. The page never waits on it (media.js upgrades images when it answers),
+  // so the limit is long: a cold Apps Script can take more than 4 s, and giving up then left the placeholder up.
+  const UPLOADS_TIMEOUT_MS = 15000;
   function getPlaceUploads(placeId, options = {}) {
     const params = placeId ? { place_id: placeId } : {};
     return get("getPlaceUploads", params, { ...options, timeoutMs: UPLOADS_TIMEOUT_MS });

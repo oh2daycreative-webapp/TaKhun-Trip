@@ -7,7 +7,7 @@
 // - The uploaded cover replaces the manifest cover on route cards (lazy), the route detail hero and any other route
 //   image (home/search use the same renderer: cards harness); routes without an uploaded cover keep manifest/placeholder.
 // - Route detail: a simple photo grid (D32 Q2) after the overview, sort order, cover not repeated, captions as alt.
-// - No MEDIA_ORIGIN / API error / malformed / 4 s timeout / broken / undecodable image → DOM identical to the page
+// - No MEDIA_ORIGIN / API error / malformed / unanswered call / broken / undecodable image → DOM identical to the page
 //   without uploads. Calls per page as in the plan (§2.8); a page without route images makes no route call.
 const assert = require("node:assert/strict");
 const fs = require("node:fs");
