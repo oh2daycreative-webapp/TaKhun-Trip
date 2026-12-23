@@ -570,7 +570,7 @@
 
   // Unknown actions receive the longest budget so a new write can never inherit the short read timeout.
   function requestTimeoutMs(action) {
-    if (action === "adminUploadPlaceImage" || action === "adminUploadRouteImage" || action === "adminUploadProductImage" || action === "adminSetSiteImage") return UPLOAD_TIMEOUT_MS;
+    if (action === "adminUploadPlaceImage" || action === "adminUploadRouteImage" || action === "adminUploadProductImage" || action === "adminUploadEventImage" || action === "adminSetSiteImage") return UPLOAD_TIMEOUT_MS;
     if (SESSION_ACTIONS.includes(action)) return SESSION_TIMEOUT_MS;
     if (typeof action === "string" && (action.startsWith("adminGet") || action === "adminInspectPlaceDependencies")) return READ_TIMEOUT_MS;
     return MUTATION_TIMEOUT_MS;
@@ -1082,6 +1082,7 @@
   const PLACE_UPLOADS = Object.freeze({ idKey: "place_id", folder: "places", limitKey: "per_place", limitCode: "LIMIT_PLACE", validId: (value) => validPlaceId(value) });
   const ROUTE_UPLOADS = Object.freeze({ idKey: "route_id", folder: "routes", limitKey: "per_route", limitCode: "LIMIT_ROUTE", validId: (value) => validContentId(value) });
   const PRODUCT_UPLOADS = Object.freeze({ idKey: "product_id", folder: "products", limitKey: "per_product", limitCode: "LIMIT_PRODUCT", validId: (value) => validContentId(value) }); // D36
+  const EVENT_UPLOADS = Object.freeze({ idKey: "event_id", folder: "events", limitKey: "per_event", limitCode: "LIMIT_EVENT", validId: (value) => validContentId(value) }); // D37
   const UPLOAD_ACTION_KINDS = Object.freeze({
     adminGetPlaceUploads: ["list", PLACE_UPLOADS], adminUploadPlaceImage: ["upload", PLACE_UPLOADS], adminDeletePlaceUpload: ["delete", PLACE_UPLOADS],
     adminRetryPlaceUploadDeletes: ["pending", PLACE_UPLOADS], adminSavePlaceUploads: ["save", PLACE_UPLOADS], adminTestMediaStorage: ["probe", null],
@@ -1089,6 +1090,8 @@
     adminRetryRouteUploadDeletes: ["pending", ROUTE_UPLOADS], adminSaveRouteUploads: ["save", ROUTE_UPLOADS],
     adminGetProductUploads: ["list", PRODUCT_UPLOADS], adminUploadProductImage: ["upload", PRODUCT_UPLOADS], adminDeleteProductUpload: ["delete", PRODUCT_UPLOADS],
     adminRetryProductUploadDeletes: ["pending", PRODUCT_UPLOADS], adminSaveProductUploads: ["save", PRODUCT_UPLOADS],
+    adminGetEventUploads: ["list", EVENT_UPLOADS], adminUploadEventImage: ["upload", EVENT_UPLOADS], adminDeleteEventUpload: ["delete", EVENT_UPLOADS],
+    adminRetryEventUploadDeletes: ["pending", EVENT_UPLOADS], adminSaveEventUploads: ["save", EVENT_UPLOADS],
     adminGetSiteImages: ["siteList", null], adminSetSiteImage: ["siteSet", null], adminClearSiteImage: ["siteClear", null], adminRetrySiteImageDeletes: ["pending", null]
   });
   const UPLOAD_ACTIONS = Object.freeze(Object.keys(UPLOAD_ACTION_KINDS));
@@ -1118,7 +1121,7 @@
   const positiveInteger = (value) => Number.isSafeInteger(value) && value > 0;
   const caption = (value) => typeof value === "string" && validUnicodeLength(value, 0, 200);
 
-  // Keys must be this item's: uploads/<places|routes|products>/<lower-case id>/<32 hex>-1600|800.<webp|jpg>, same stem.
+  // Keys must be this item's: uploads/<places|routes|products|events>/<lower-case id>/<32 hex>-1600|800.<webp|jpg>, same stem.
   function safeUploadItem(value, ownerId, entity) {
     const keys = ["upload_id", entity.idKey, "sort_order", "is_cover", "format", "key_large", "key_small", "width_large", "height_large", "width_small", "height_small", "caption_th", "caption_en", "created_at"];
     if (typeof ownerId !== "string" || !exactKeys(value, keys) || typeof value.upload_id !== "string" || !UPLOAD_ID_PATTERN.test(value.upload_id) || value[entity.idKey] !== ownerId) return null;
@@ -1305,6 +1308,11 @@
   function deleteProductUpload(token, payload) { return placeRequest("adminDeleteProductUpload", token, deleteUploadRequest(payload, PRODUCT_UPLOADS)); }
   function retryProductUploadDeletes(token, payload) { return placeRequest("adminRetryProductUploadDeletes", token, ownerOnly(payload, PRODUCT_UPLOADS)); }
   function saveProductUploads(token, payload) { return placeRequest("adminSaveProductUploads", token, saveUploadsRequest(payload, PRODUCT_UPLOADS)); }
+  function getEventUploads(token, payload) { return placeRequest("adminGetEventUploads", token, ownerOnly(payload, EVENT_UPLOADS)); }
+  function uploadEventImage(token, payload) { return placeRequest("adminUploadEventImage", token, uploadImageRequest(payload, EVENT_UPLOADS)); }
+  function deleteEventUpload(token, payload) { return placeRequest("adminDeleteEventUpload", token, deleteUploadRequest(payload, EVENT_UPLOADS)); }
+  function retryEventUploadDeletes(token, payload) { return placeRequest("adminRetryEventUploadDeletes", token, ownerOnly(payload, EVENT_UPLOADS)); }
+  function saveEventUploads(token, payload) { return placeRequest("adminSaveEventUploads", token, saveUploadsRequest(payload, EVENT_UPLOADS)); }
 
   function testMediaStorage(token) { return placeRequest("adminTestMediaStorage", token, {}); }
 
@@ -1325,6 +1333,7 @@
     getPlaceUploads, uploadPlaceImage, deletePlaceUpload, retryPlaceUploadDeletes, savePlaceUploads, testMediaStorage,
     getRouteUploads, uploadRouteImage, deleteRouteUpload, retryRouteUploadDeletes, saveRouteUploads,
     getProductUploads, uploadProductImage, deleteProductUpload, retryProductUploadDeletes, saveProductUploads,
+    getEventUploads, uploadEventImage, deleteEventUpload, retryEventUploadDeletes, saveEventUploads,
     getSiteImages, setSiteImage, clearSiteImage, retrySiteImageDeletes
   });
 })(window);

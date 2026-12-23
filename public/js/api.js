@@ -187,6 +187,12 @@
     return get("getProductUploads", params, { ...options, timeoutMs: UPLOADS_TIMEOUT_MS });
   }
 
+  // Uploaded event photos (D37): the same two modes, for events.
+  function getEventUploads(eventId, options = {}) {
+    const params = eventId ? { event_id: eventId } : {};
+    return get("getEventUploads", params, { ...options, timeoutMs: UPLOADS_TIMEOUT_MS });
+  }
+
   // Hero photo and logo set in Admin > Settings (D35): { hero, logo }, null = the site's own picture.
   function getSiteImages(options = {}) {
     return get("getSiteImages", {}, options);
@@ -231,6 +237,7 @@
     getPlaceUploads,
     getRouteUploads,
     getProductUploads,
+    getEventUploads,
     getSiteImages,
     getReviews,
     searchAll,

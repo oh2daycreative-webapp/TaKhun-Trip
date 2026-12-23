@@ -1,6 +1,6 @@
 "use strict";
 
-// Admin uploaded photos (spec v5.2, task 11; routes: spec v6.0 D31, phase 2a task 7; products: D36, TakhunAdminProductUploads). One component for places
+// Admin uploaded photos (spec v5.2, task 11; routes: spec v6.0 D31, phase 2a task 7; products: D36, TakhunAdminProductUploads; events: D37, TakhunAdminEventUploads). One component for places
 // (TakhunAdminPlaceUploads) and routes (TakhunAdminRouteUploads); a small adapter holds what differs (id field, API
 // methods, wording, key folder). Separate from the draft form: uploads, order, cover, captions and deletes are live at
 // once (D6, D20). Shown only to super_admin/editor (server can_write). One action at a time; photos upload one by one
@@ -55,7 +55,12 @@
     NOT_FOUND: "ไม่พบสินค้าหรือรูปนี้ กรุณาโหลดรายการใหม่",
     FORBIDDEN: "คุณไม่มีสิทธิ์จัดการรูปของสินค้านี้"
   }));
-  // What differs between places, routes and products. Everything else is one implementation.
+  const EVENT_ERROR_MESSAGES = Object.freeze(Object.assign({}, SHARED_ERROR_MESSAGES, {
+    LIMIT_EVENT: "กิจกรรมนี้มีรูปครบ 10 รูปแล้ว ลบรูปเดิมก่อนจึงจะเพิ่มได้",
+    NOT_FOUND: "ไม่พบกิจกรรมหรือรูปนี้ กรุณาโหลดรายการใหม่",
+    FORBIDDEN: "คุณไม่มีสิทธิ์จัดการรูปของกิจกรรมนี้"
+  }));
+  // What differs between places, routes, products and events. Everything else is one implementation.
   const PLACE_KIND = Object.freeze({
     option: "placeId", idKey: "place_id", limitKey: "per_place", log: "[place uploads]", messages: ERROR_MESSAGES,
     list: "getPlaceUploads", upload: "uploadPlaceImage", remove: "deletePlaceUpload", retry: "retryPlaceUploadDeletes", save: "savePlaceUploads",
@@ -75,6 +80,13 @@
     keyPattern: /^uploads\/products\/[a-z0-9][a-z0-9-]{0,63}\/[a-f0-9]{32}-(?:800|1600)\.(?:webp|jpg)$/,
     closedNotice: "สินค้านี้เก็บถาวรหรือถูกลบแล้ว อัปโหลดและแก้ลำดับไม่ได้ แต่ลบรูปได้", roomFull: "เกินจำนวนสูงสุด 10 รูปต่อสินค้า",
     title: "รูปภาพสินค้า", max: 10, cover: "รูปหลัก", noCover: "ไม่เลือกรูปหลัก (เว็บใช้รูปลำดับแรก)"
+  });
+  const EVENT_KIND = Object.freeze({
+    option: "eventId", idKey: "event_id", limitKey: "per_event", log: "[event uploads]", messages: EVENT_ERROR_MESSAGES,
+    list: "getEventUploads", upload: "uploadEventImage", remove: "deleteEventUpload", retry: "retryEventUploadDeletes", save: "saveEventUploads",
+    keyPattern: /^uploads\/events\/[a-z0-9][a-z0-9-]{0,63}\/[a-f0-9]{32}-(?:800|1600)\.(?:webp|jpg)$/,
+    closedNotice: "กิจกรรมนี้เก็บถาวรหรือถูกลบแล้ว อัปโหลดและแก้ลำดับไม่ได้ แต่ลบรูปได้", roomFull: "เกินจำนวนสูงสุด 10 รูปต่อกิจกรรม",
+    title: "รูปภาพกิจกรรม", max: 10, cover: "รูปหลัก", noCover: "ไม่เลือกรูปหลัก (เว็บใช้รูปลำดับแรก)"
   });
 
   function make(tag, className, text) {
@@ -106,7 +118,7 @@
   // D24 condition 2 (spec v5.3): on a phone, a failed round also says to use a computer. Not for refusals a computer
   // would not change (file rules, limits, switch off, rights, conflict).
   const PHONE_HINT = "ถ้าอัปโหลดจากมือถือไม่ได้ ให้ใช้คอมพิวเตอร์";
-  const NOT_DEVICE_CODES = Object.freeze(["FILE_TYPE", "FILE_SIZE", "WIDTH", "ASPECT", "ROOM", "LIMIT_PLACE", "LIMIT_ROUTE", "LIMIT_PRODUCT", "LIMIT_DAILY", "UPLOAD_DISABLED", "FORBIDDEN", "UNAUTHORIZED", "CONFLICT"]);
+  const NOT_DEVICE_CODES = Object.freeze(["FILE_TYPE", "FILE_SIZE", "WIDTH", "ASPECT", "ROOM", "LIMIT_PLACE", "LIMIT_ROUTE", "LIMIT_PRODUCT", "LIMIT_EVENT", "LIMIT_DAILY", "UPLOAD_DISABLED", "FORBIDDEN", "UNAUTHORIZED", "CONFLICT"]);
   function isPhone() {
     const nav = global.navigator || {};
     if (nav.userAgentData && typeof nav.userAgentData.mobile === "boolean" && nav.userAgentData.mobile) return true;
@@ -125,6 +137,7 @@
   function initRoute(options) { return mount(options, ROUTE_KIND); }
 
   function initProduct(options) { return mount(options, PRODUCT_KIND); }
+  function initEvent(options) { return mount(options, EVENT_KIND); }
 
   function mount(options, kind) {
     const root = options.root;
@@ -624,4 +637,5 @@
   global.TakhunAdminPlaceUploads = Object.freeze({ init, IMAGE_REASON_MESSAGES, ERROR_MESSAGES });
   global.TakhunAdminRouteUploads = Object.freeze({ init: initRoute, IMAGE_REASON_MESSAGES, ERROR_MESSAGES: ROUTE_ERROR_MESSAGES });
   global.TakhunAdminProductUploads = Object.freeze({ init: initProduct, IMAGE_REASON_MESSAGES, ERROR_MESSAGES: PRODUCT_ERROR_MESSAGES });
+  global.TakhunAdminEventUploads = Object.freeze({ init: initEvent, IMAGE_REASON_MESSAGES, ERROR_MESSAGES: EVENT_ERROR_MESSAGES });
 })(typeof window !== "undefined" ? window : globalThis);
