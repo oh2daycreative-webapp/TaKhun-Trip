@@ -245,8 +245,10 @@
   const routeLayer = uploadLayer("routes", "route_id", /^route-/, "getRouteUploads");
   const productLayer = uploadLayer("products", "product_id", /^prod-/, "getProductUploads");
   const eventLayer = uploadLayer("events", "event_id", /^event-/, "getEventUploads");
+  const galleryLayer = uploadLayer("gallery", "media_id", /^$/, "getGalleryUploads"); // D38: one photo per item
   const useRouteUploads = (routeId) => routeLayer.use(routeId);
   const useProductUploads = (productId) => productLayer.use(productId);
+  const loadGalleryUploads = () => { galleryLayer.coverFor(""); }; // the gallery page starts the call early
   const useEventUploads = (eventId) => eventLayer.use(eventId);
   // The uploaded photos of one route for its photo grid, in sort order, without the cover.
   const uploadedRouteGallery = (routeId) => routeLayer.photos(routeId).then(({ cover, photos }) => photos.filter((photo) => !cover || photo.key_large !== cover.key_large));
@@ -380,12 +382,13 @@
         });
       });
     }
-    // Uploaded cover of a route or main photo of a product or event (cards, detail hero, home and search): same swap as places.
+    // Uploaded cover of a route, main photo of a product or event, or photo of a gallery item (cards, detail hero, home and search): same swap as places.
     const routeMatch = options.type === "route" && role === "card" ? /^route-(.+)-cover$/.exec(String(options.mediaId || "")) : null;
     const productMatch = options.type === "product" && role === "product" ? /^product-(.+)-cover$/.exec(String(options.mediaId || "")) : null;
     const eventMatch = options.type === "event" ? /^event-(.+)-cover$/.exec(String(options.mediaId || "")) : null;
-    if (routeMatch || productMatch || eventMatch) {
-      (routeMatch ? routeLayer.coverFor(routeMatch[1]) : productMatch ? productLayer.coverFor(productMatch[1]) : eventLayer.coverFor(eventMatch[1])).then((photo) => {
+    const galleryMatch = options.type === "gallery" && options.mediaId ? [null, String(options.mediaId)] : null;
+    if (routeMatch || productMatch || eventMatch || galleryMatch) {
+      (routeMatch ? routeLayer.coverFor(routeMatch[1]) : productMatch ? productLayer.coverFor(productMatch[1]) : eventMatch ? eventLayer.coverFor(eventMatch[1]) : galleryLayer.coverFor(galleryMatch[1])).then((photo) => {
         if (!photo || mount._takhunMediaGeneration !== generation) return;
         whenNear(mount, options, () => {
           if (mount._takhunMediaGeneration !== generation) return;
@@ -441,5 +444,5 @@
   }
 
   global.TakhunMedia = Object.freeze({ mediaIdFor, placeholderPath, isLocalGeneratedPath, isLocalPlaceholderPath, normalizeManifest, loadManifest, pictureModel, pictureModelForEntityRole, renderImage,
-    usePlaceUploads, uploadedGallery, renderUploadedImage, useRouteUploads, uploadedRouteGallery, useProductUploads, uploadedProductPhotos, useEventUploads, uploadedEventPhotos, renderPhotoRow });
+    usePlaceUploads, uploadedGallery, renderUploadedImage, useRouteUploads, uploadedRouteGallery, useProductUploads, uploadedProductPhotos, useEventUploads, uploadedEventPhotos, loadGalleryUploads, renderPhotoRow });
 })(window);

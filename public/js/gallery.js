@@ -149,7 +149,7 @@
 
   function renderGalleryCategoryOptions(select, lang, selectedValue = "") {
     if (!select?.replaceChildren) return;
-    const all = make("option", "", t("gallery.all_media"));
+    const all = make("option", "", t("gallery.all_categories"));
     all.value = "";
     const options = galleryCategoryOptions(lang).map((item) => {
       const option = make("option", "", item.label);
@@ -160,12 +160,23 @@
     select.value = CATEGORIES.includes(selectedValue) ? selectedValue : "";
   }
 
+  // Places by name (D38). A place from a link that is not in the list (yet) keeps its option, so the filter still works.
+  function renderGalleryPlaceOptions(select, places, lang, selectedValue = "") {
+    if (!select?.replaceChildren) return;
+    const option = (value, text) => { const node = make("option", "", text); node.value = value; return node; };
+    const known = (Array.isArray(places) ? places : []).filter((place) => validId(place?.place_id)).map((place) => ({ id: place.place_id, name: localized(place, "name", lang) || place.place_id }));
+    if (selectedValue && !known.some((place) => place.id === selectedValue)) known.unshift({ id: selectedValue, name: selectedValue });
+    select.replaceChildren(option("", t("gallery.all_places")), ...known.map((place) => option(place.id, place.name)));
+    select.value = selectedValue;
+  }
+
   function initializePage() {
     const root = global.document?.querySelector?.(".gallery-page");
     if (!root || !global.TakhunApi?.getGallery) return;
     const main = global.document.querySelector("#main-content");
     const form = global.document.querySelector("[data-gallery-filters]");
     const categorySelect = form?.querySelector?.('[data-gallery-filter="category"]');
+    const placeSelect = form?.querySelector?.('[data-gallery-filter="related_place_id"]');
     const grid = global.document.querySelector("[data-gallery-grid]");
     const summary = global.document.querySelector("[data-gallery-summary]");
     const viewer = global.document.querySelector("[data-gallery-viewer]");
@@ -180,11 +191,21 @@
     let filters = {};
     let viewerState = createViewerState();
     let viewerIndex = -1;
+    let places = [];
 
     function currentLang() { return global.TakhunI18n?.getCurrentLang?.() || "th"; }
     function setPrimaryState(name) { setPageState(stateNodes, name); }
     function filtersActive() { return FILTER_KEYS.some((key) => Boolean(filters[key])); }
-    function syncControls() { form?.querySelectorAll?.("[data-gallery-filter]").forEach((control) => { control.value = filters[control.dataset.galleryFilter] || ""; }); }
+    function renderPlaces() { renderGalleryPlaceOptions(placeSelect, places, currentLang(), filters.related_place_id); }
+    async function fetchPlaces() {
+      try { const data = await global.TakhunApi.getPlaces({ lang: currentLang(), page_size: 100 }, { mock: () => ({ items: global.TakhunContentData?.listPlaces?.() || [] }) }); places = Array.isArray(data?.items) ? data.items : []; }
+      catch (_error) { places = []; } // the other filters still work
+      renderPlaces();
+    }
+    function syncControls() {
+      if (filters.related_place_id && placeSelect && !Array.from(placeSelect.options || []).some((option) => option.value === filters.related_place_id)) renderPlaces();
+      form?.querySelectorAll?.("[data-gallery-filter]").forEach((control) => { control.value = filters[control.dataset.galleryFilter] || ""; });
+    }
     function filtersUrl() { const params = new URLSearchParams(); FILTER_KEYS.forEach((key) => { if (filters[key]) params.set(key, filters[key]); }); return `${global.location.pathname}${params.toString() ? `?${params}` : ""}`; }
 
     function fallbackMedia(name, messageKey = "gallery.invalid_media") {
@@ -211,7 +232,7 @@
       content.append(make("h2", "gallery-card__title", name));
       if (caption) content.append(make("p", "gallery-card__caption", caption));
       const meta = make("div", "gallery-card__meta");
-      meta.append(make("span", "badge badge--muted", t(`gallery.categories.${item.category}`)));
+      if (CATEGORIES.includes(item.category)) meta.append(make("span", "badge badge--muted", t(`gallery.categories.${item.category}`))); // older categories have no label
       const credit = String(item.photographer_name || item.credit || "").trim();
       if (credit) meta.append(make("span", "", `${t(item.photographer_name ? "gallery.photographer" : "gallery.credit")}: ${credit}`));
       content.append(meta);
@@ -289,6 +310,7 @@
       if (parsed.invalid.length) { records = []; summary.textContent = ""; setPrimaryState("invalid-filter"); return; }
       const generation = gate.begin();
       setPrimaryState("loading");
+      global.TakhunMedia?.loadGalleryUploads?.();
       try {
         const data = await global.TakhunApi.getGallery({ ...filters, lang: currentLang() }, { mock: mockGallery });
         if (!gate.isCurrent(generation)) return;
@@ -319,9 +341,10 @@
     global.document.querySelector("[data-gallery-next]")?.addEventListener("click", () => moveViewer(1));
     global.document.addEventListener("keydown", (event) => { if (!viewerState.isOpen) return; if (event.key === "Escape") closeViewer(); if (event.key === "ArrowLeft") moveViewer(-1); if (event.key === "ArrowRight") moveViewer(1); });
     global.addEventListener?.("popstate", fetchRecords);
-    global.document.addEventListener("takhun:languagechange", () => { global.TakhunI18n?.applyTranslations?.(global.document); renderGalleryCategoryOptions(categorySelect, currentLang(), filters.category); if (records.length) renderRecords(); if (viewerState.isOpen) openViewer(viewerIndex, viewerState.returnFocus); });
+    global.document.addEventListener("takhun:languagechange", () => { global.TakhunI18n?.applyTranslations?.(global.document); renderGalleryCategoryOptions(categorySelect, currentLang(), filters.category); fetchPlaces(); if (records.length) renderRecords(); if (viewerState.isOpen) openViewer(viewerIndex, viewerState.returnFocus); });
     renderGalleryCategoryOptions(categorySelect, currentLang(), filters.category);
     fetchRecords();
+    fetchPlaces();
   }
 
   global.TakhunGallery = Object.freeze({

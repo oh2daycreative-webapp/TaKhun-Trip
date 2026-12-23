@@ -19,6 +19,8 @@ var AdminGalleryService_TRANSITIONS_ = {
 };
 var AdminGalleryService_AUDIT_HEADERS_ = ["log_id", "admin_id", "action", "entity_type", "entity_id", "description", "created_at", "audit_id", "actor_admin_id", "occurred_at"];
 var AdminGalleryService_MANIFEST_ID_PATTERN_ = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
+// D38: ids the admin page makes for its own photos (media_uploads); every other id must be in the media manifest.
+var AdminGalleryService_UPLOAD_ID_PATTERN_ = /^gal-[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 
 // F-17: one structured line in Executions per failed write, like F-10 for Places.
 // Fixed internal codes and fixed code-authored texts only - never values, names or credentials.
@@ -270,7 +272,7 @@ function AdminGalleryService_imageContent_(source, current) {
 
 function AdminGalleryService_validatePublish_(record) {
   if (record.media_type !== "image" || !record.title_th || AdminGalleryService_CANONICAL_CATEGORIES_.indexOf(record.category) < 0) throw new Error("VALIDATION_ERROR");
-  AdminGalleryService_manifestItem_(record.media_id);
+  if (!MediaUploadService_hasGalleryPhoto_(record.media_id)) AdminGalleryService_manifestItem_(record.media_id);
   AdminGalleryService_relatedPlace_(record.related_place_id, true);
 }
 
@@ -326,6 +328,8 @@ function AdminGalleryService_write_(admin, table, entry, record, action) {
     uncertain.cause_code = _entityError && _entityError.message;
     uncertain.media_id = record.media_id;
     throw uncertain;
+  } finally {
+    MediaUploadPublicService_invalidateUnderLock_(); // D38: a photo of a just published item shows at once
   }
   var auditStatus = "recorded";
   try {
@@ -353,7 +357,7 @@ function AdminGalleryService_create_(admin, payload) {
   if (!AdminGalleryService_MANIFEST_ID_PATTERN_.test(mediaId)) throw new Error("VALIDATION_ERROR");
   var table = AdminGalleryService_table_();
   if (table.rows.some(function (entry) { return entry.values.media_id === mediaId; })) throw new Error("DUPLICATE_ID");
-  AdminGalleryService_manifestItem_(mediaId);
+  if (!AdminGalleryService_UPLOAD_ID_PATTERN_.test(mediaId)) AdminGalleryService_manifestItem_(mediaId);
   var content = AdminGalleryService_imageContent_(p, null);
   AdminGalleryService_relatedPlace_(content.related_place_id, false);
   var timestamp = new Date().toISOString();

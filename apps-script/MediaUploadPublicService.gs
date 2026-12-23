@@ -8,6 +8,7 @@
 // GET ?action=getProductUploads (phase 2b-1, D36) and getEventUploads (2b-2, D37): the same two modes with product_id
 // or event_id. A product or event without a chosen main
 // photo uses its first photo (firstIsCover), so one with photos never shows the placeholder.
+// GET ?action=getGalleryUploads (2b-3, D38): the same with media_id; an item has one photo.
 // photo = { format, key_large, key_small, width, height, width_small, height_small, caption_th, caption_en }.
 // Only file keys (the site builds URLs from its own MEDIA_ORIGIN) and only keys that pass the R2 allowlist for that
 // item. A missing media_uploads sheet gives an empty result, so the site works exactly as before (C2). The
@@ -27,6 +28,7 @@ var MediaUploadPublicService_PLACES_ = { type: "place", sheet: "places", idColum
 var MediaUploadPublicService_ROUTES_ = { type: "route", sheet: "routes", idColumn: "route_id", folder: "routes", idKey: "route_id", scope: "route:" };
 var MediaUploadPublicService_PRODUCTS_ = { type: "product", sheet: "products", idColumn: "product_id", folder: "products", idKey: "product_id", scope: "product:", firstIsCover: true };
 var MediaUploadPublicService_EVENTS_ = { type: "event", sheet: "events", idColumn: "event_id", folder: "events", idKey: "event_id", scope: "event:", firstIsCover: true };
+var MediaUploadPublicService_GALLERY_ = { type: "gallery", sheet: "gallery", idColumn: "media_id", folder: "gallery", idKey: "media_id", scope: "gallery:", firstIsCover: true };
 
 function MediaUploadPublicService_cacheKey_(scope) {
   var cache = CacheService.getScriptCache();
@@ -154,4 +156,9 @@ function getProductUploads_(parameters) {
 function getEventUploads_(parameters) {
   var raw = parameters && parameters.event_id !== undefined && parameters.event_id !== null ? String(parameters.event_id).trim() : "";
   return MediaUploadPublicService_read_(MediaUploadPublicService_EVENTS_, raw);
+}
+
+function getGalleryUploads_(parameters) {
+  var raw = parameters && parameters.media_id !== undefined && parameters.media_id !== null ? String(parameters.media_id).trim() : "";
+  return MediaUploadPublicService_read_(MediaUploadPublicService_GALLERY_, raw);
 }

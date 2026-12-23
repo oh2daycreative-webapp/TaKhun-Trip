@@ -1328,6 +1328,8 @@ Tasks 1–18 are implemented locally with automated tests/build. No remote relea
 
 This section is the implemented Phase B authority for `public/admin/gallery.html` and supersedes the older Gallery URL/video-authoring guidance in section 14. The page uses an in-page list/editor backed by the protected Phase A Gallery APIs. `super_admin` and `editor` are writers; `reviewer` and `viewer` are read-only, with controller-level mutation guards in addition to absent controls.
 
+D38 (Dec 2026) adds uploaded gallery photos next to this flow: `admin-gallery-photos.js`, media ids `gal-<uuid>`, photos in `media_uploads`; see the image upload spec. The rest of this section describes the older flow, now the button "ใช้ภาพที่มากับเว็บ".
+
 Create is manifest-only image Create. A writer selects one sanitized option with `entity_type = gallery` and `role = gallery`; its `media_id` becomes immutable identity. Create is always an image draft. There is no manual identity, media-type choice, upload, arbitrary image/video/thumbnail URL, source/filesystem/generated-output path input, or raw HTML authoring.
 
 The five canonical categories are `dam_lake`, `mountain_nature`, `community_life`, `food_fruit`, and `activity_tradition`. A legacy image category is displayed verbatim and begins in an explicit repair-required state; content Save and Publish require deliberate canonical repair. Legacy videos are readable as inert text and lifecycle-only: no editor, media picker, Save, URL link/embed, duplicate, Create-from-video, or Publish/re-publish control is available.

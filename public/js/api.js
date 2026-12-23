@@ -193,6 +193,12 @@
     return get("getEventUploads", params, { ...options, timeoutMs: UPLOADS_TIMEOUT_MS });
   }
 
+  // Uploaded gallery photos (D38): { covers: { <media_id>: photo } }.
+  function getGalleryUploads(mediaId, options = {}) {
+    const params = mediaId ? { media_id: mediaId } : {};
+    return get("getGalleryUploads", params, { ...options, timeoutMs: UPLOADS_TIMEOUT_MS });
+  }
+
   // Hero photo and logo set in Admin > Settings (D35): { hero, logo }, null = the site's own picture.
   function getSiteImages(options = {}) {
     return get("getSiteImages", {}, options);
@@ -238,6 +244,7 @@
     getRouteUploads,
     getProductUploads,
     getEventUploads,
+    getGalleryUploads,
     getSiteImages,
     getReviews,
     searchAll,
