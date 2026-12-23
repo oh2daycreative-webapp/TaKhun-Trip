@@ -8,8 +8,9 @@ var MediaUploadService_WRITE_ROLES_ = ["super_admin", "editor"];
 // that refuse upload and save (read, delete and retry always work, C4); limitCode: the per-item limit error.
 var MediaUploadService_PLACE_ = { type: "place", idKey: "place_id", sheet: "places", idColumn: "place_id", folder: "places", closed: ["archived"], limitCode: "LIMIT_PLACE", limitKey: "per_place" };
 var MediaUploadService_ROUTE_ = { type: "route", idKey: "route_id", sheet: "routes", idColumn: "route_id", folder: "routes", closed: ["archived", "deleted"], limitCode: "LIMIT_ROUTE", limitKey: "per_route" };
-// D36: limit = active photos per product (places and routes use MediaUploadSchema_PER_PLACE_LIMIT_).
+// D36, D37: limit = active photos per product or event (places and routes use MediaUploadSchema_PER_PLACE_LIMIT_).
 var MediaUploadService_PRODUCT_ = { type: "product", idKey: "product_id", sheet: "products", idColumn: "product_id", folder: "products", closed: ["archived", "deleted"], limitCode: "LIMIT_PRODUCT", limitKey: "per_product", limit: 10 };
+var MediaUploadService_EVENT_ = { type: "event", idKey: "event_id", sheet: "events", idColumn: "event_id", folder: "events", closed: ["archived", "deleted"], limitCode: "LIMIT_EVENT", limitKey: "per_event", limit: 10 };
 var MediaUploadService_PLACE_ID_PATTERN_ = /^[A-Za-z0-9][A-Za-z0-9_-]{0,99}$/;
 var MediaUploadService_UPLOAD_KEYS_ = ["place_id", "format", "large_b64", "small_b64"];
 var MediaUploadService_UPLOAD_OPTIONAL_KEYS_ = ["caption_th", "caption_en"];
@@ -38,6 +39,10 @@ var MediaUploadService_PRODUCT_MESSAGES_ = {
   NOT_FOUND: "ไม่พบสินค้าหรือรูปนี้",
   LIMIT_PRODUCT: "สินค้านี้มีรูปครบ 10 รูปแล้ว ลบรูปเดิมก่อนจึงจะเพิ่มได้"
 };
+var MediaUploadService_EVENT_MESSAGES_ = {
+  NOT_FOUND: "ไม่พบกิจกรรมหรือรูปนี้",
+  LIMIT_EVENT: "กิจกรรมนี้มีรูปครบ 10 รูปแล้ว ลบรูปเดิมก่อนจึงจะเพิ่มได้"
+};
 var MediaUploadService_IMAGE_REASONS_ = {
   IMAGE_FORMAT: ["format", "ไฟล์ต้องเป็นรูป WebP หรือ JPEG"],
   IMAGE_EXIF: ["exif", "รูปยังมีข้อมูลแฝง (EXIF/GPS) กรุณาเลือกรูปใหม่"],
@@ -49,7 +54,7 @@ var MediaUploadService_IMAGE_REASONS_ = {
 
 // ---- 5a helpers ----
 
-// Keys for one photo: uploads/<places|routes|products>/<lower-case id>/<first 32 hex of SHA-256 of the large file>-(1600|800).<ext>.
+// Keys for one photo: uploads/<places|routes|products|events>/<lower-case id>/<first 32 hex of SHA-256 of the large file>-(1600|800).<ext>.
 function MediaUploadService_entityKeys_(entity, id, sha256, format) {
   var segment = String(id).toLowerCase();
   if (!/^[a-z0-9][a-z0-9-]{0,63}$/.test(segment) || !/^[a-f0-9]{64}$/.test(sha256) || (format !== "webp" && format !== "jpeg")) {
@@ -170,6 +175,7 @@ function MediaUploadService_execute_(token, roles, operation, overrides) {
 
 function MediaUploadService_messagesFor_(entity) {
   if (entity === MediaUploadService_PRODUCT_) return MediaUploadService_PRODUCT_MESSAGES_;
+  if (entity === MediaUploadService_EVENT_) return MediaUploadService_EVENT_MESSAGES_;
   return entity === MediaUploadService_ROUTE_ ? MediaUploadService_ROUTE_MESSAGES_ : null;
 }
 
@@ -704,6 +710,28 @@ function adminDeleteProductUpload_(token, payload) {
 
 function adminRetryProductUploadDeletes_(token, payload) {
   return MediaUploadService_retryDeletes_(MediaUploadService_PRODUCT_, token, payload);
+}
+
+// ---- phase 2b-2: event photos (spec D37; same rules as products, event_id) ----
+
+function adminGetEventUploads_(token, payload) {
+  return MediaUploadService_getUploads_(MediaUploadService_EVENT_, token, payload);
+}
+
+function adminUploadEventImage_(token, payload) {
+  return MediaUploadService_uploadImage_(MediaUploadService_EVENT_, token, payload);
+}
+
+function adminSaveEventUploads_(token, payload) {
+  return MediaUploadService_saveUploads_(MediaUploadService_EVENT_, token, payload);
+}
+
+function adminDeleteEventUpload_(token, payload) {
+  return MediaUploadService_deleteUpload_(MediaUploadService_EVENT_, token, payload);
+}
+
+function adminRetryEventUploadDeletes_(token, payload) {
+  return MediaUploadService_retryDeletes_(MediaUploadService_EVENT_, token, payload);
 }
 
 // ---- task 8: connection test (T11, criterion 13) ----

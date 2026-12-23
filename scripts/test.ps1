@@ -299,6 +299,8 @@ if ($LASTEXITCODE -ne 0) { throw "Admin Routes UI verification failed." }
 if ($LASTEXITCODE -ne 0) { throw "Admin Routes places browser verification failed." }
 & node (Join-Path $PSScriptRoot "test-product-photos-browser.js")
 if ($LASTEXITCODE -ne 0) { throw "Product photos verification failed." }
+& node (Join-Path $PSScriptRoot "test-product-photos-browser.js") events
+if ($LASTEXITCODE -ne 0) { throw "Event photos verification failed." }
 & node (Join-Path $PSScriptRoot "test-admin-content-browser.js")
 if ($LASTEXITCODE -ne 0) { throw "Admin Product/Event native browser verification failed." }
 & node (Join-Path $PSScriptRoot "test-admin-schema.js")

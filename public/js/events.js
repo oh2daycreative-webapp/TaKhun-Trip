@@ -430,12 +430,23 @@
     mount.append(link);
   }
 
+  function renderEventPhotos(event, name, lang) {
+    const media = global.document.querySelector("[data-event-detail-media]");
+    global.TakhunMedia?.renderPhotoRow?.({
+      row: global.document.querySelector("[data-event-photos]"), media, photos: global.TakhunMedia.uploadedEventPhotos(event.event_id), lang,
+      className: "event-detail-page__image", sizes: EVENT_DETAIL_SIZES, alt: format("events.image_alt", { name }),
+      label: (number, total) => format("event_detail.photo_number", { number, total }),
+      restore: () => { media.replaceChildren(); appendEventImage(media, event, name, true); }
+    });
+  }
+
   function renderEventDetail(event) {
     const lang = currentLang();
     const name = localized(event, "title", lang) || t("events.unnamed");
     const location = localized(event, "location", lang);
     global.document.title = format("event_detail.page_title", { name });
     const media = global.document.querySelector("[data-event-detail-media]"); media.replaceChildren(); appendEventImage(media, event, name, true);
+    renderEventPhotos(event, name, lang);
     const summary = global.document.querySelector("[data-event-detail-summary]"); summary.replaceChildren();
     const badges = make("div", "event-detail-page__badges");
     if (event.event_type && typeLabel(event.event_type)) badges.append(make("span", "event-detail-page__badge", typeLabel(event.event_type)));
@@ -490,6 +501,7 @@
       const initialState = resolveDetailState({ idState });
       if (initialState === "missing-id" || initialState === "invalid-id") { setPageState(states, initialState); return; }
       setPageState(states, "loading");
+      global.TakhunMedia?.useEventUploads?.(eventId); // one uploads call for this page: main photo + thumbnails
       try {
         const data = await global.TakhunApi.getEventDetail(eventId, { lang: currentLang() }, { mock: ({ event_id: id }) => mockGetEventDetail(id) });
         record = normalizeEventDetail(data);

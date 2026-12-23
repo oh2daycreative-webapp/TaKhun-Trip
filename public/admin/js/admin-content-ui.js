@@ -7,7 +7,7 @@
   let createUncertain = false;
   // Thai names of the places, read once per page: a record holds only the place id.
   let places = new Map(), placesState = "idle";
-  // D36: the product photo section. Its own state and requests, live at once. It stands after the form's container, not
+  // D36, D37: the photo section of a product or event. Its own state and requests, live at once. It stands after the form's container, not
   // inside it: drawing the form again (a save, a reload) leaves it and a running upload alone, and form styles stay out.
   let uploads = null, uploadsKey = "", uploadsRoot = null, uploadsTurn = 0;
   const writer = () => role === "editor" || role === "super_admin";
@@ -61,15 +61,17 @@
     if (uploadsRoot) uploadsRoot.remove();
     uploads = null; uploadsRoot = null;
   }
+  const PHOTOS = { products: { component: "TakhunAdminProductUploads", option: "productId", word: "สินค้า" }, events: { component: "TakhunAdminEventUploads", option: "eventId", word: "กิจกรรม" } };
   function mountUploads(record) {
-    if (kind !== "products" || !writer() || !global.TakhunAdminProductUploads || !global.TakhunImageResize) return;
-    if (!record) { append(host, node("p", "เพิ่มรูปสินค้าได้หลังบันทึกฉบับร่างครั้งแรก", "content-notice")); return; }
+    const photo = PHOTOS[kind], component = global[photo.component];
+    if (!writer() || !component || !global.TakhunImageResize) return;
+    if (!record) { append(host, node("p", `เพิ่มรูป${photo.word}ได้หลังบันทึกฉบับร่างครั้งแรก`, "content-notice")); return; }
     const closed = ["archived", "deleted"].includes(record.status), key = `${record[domain.id]}|${closed}`;
     if (key === uploadsKey) return;
     unmountUploads(); uploadsKey = key; uploadsRoot = node("section"); host.after(uploadsRoot);
     const turn = uploadsTurn;
-    global.TakhunAdminProductUploads.init({ root: uploadsRoot, api: global.TakhunAdminApi, resize: global.TakhunImageResize, token, productId: record[domain.id], archived: closed, mediaOrigin: mediaOrigin() })
-      .then(component => { if (turn === uploadsTurn) uploads = component; else component.destroy(); });
+    component.init({ root: uploadsRoot, api: global.TakhunAdminApi, resize: global.TakhunImageResize, token, [photo.option]: record[domain.id], archived: closed, mediaOrigin: mediaOrigin() })
+      .then(section => { if (turn === uploadsTurn) uploads = section; else section.destroy(); });
   }
   function badge(state) { return node("span", model.statuses[state] || state, "content-badge content-badge--" + state); }
   function safeReadMessage(error) { return error && error.code === "UNAUTHORIZED" ? "สิทธิ์หมดอายุ กรุณาเข้าสู่ระบบใหม่" : "โหลดข้อมูลไม่สำเร็จ กรุณาลองโหลดใหม่"; }
@@ -170,7 +172,7 @@
     const heading = node("h2", record ? "รายละเอียด / แก้ไขรายการ" : "เพิ่มรายการฉบับร่าง"); heading.tabIndex = -1;
     const back = button("กลับรายการ", showList); editorButtons.push(back);
     const top = node("div", undefined, "content-toolbar"); append(top, back); append(host, heading, top);
-    if (kind === "products" && record && writer()) append(top, button("ไปที่รูปสินค้า", () => { if (uploadsRoot) uploadsRoot.scrollIntoView(); }));
+    if (record && writer()) append(top, button(`ไปที่รูป${PHOTOS[kind].word}`, () => { if (uploadsRoot) uploadsRoot.scrollIntoView(); }));
     if (record) { const identity = node("p", undefined, "content-identity"); append(identity, node("strong", content[domain.title] || record[domain.id]), badge(record.status)); append(host, identity); }
     if(record && createUncertain) { const reconcileFound = button("ยืนยันว่าเป็นรายการที่สร้างไว้แล้ว", () => {
       if(controller.state.busy) return;
@@ -183,7 +185,7 @@
     for (const field of domain.fields) {
       const input = inputFor(field, content), id = "content-field-" + field;
       const wrap = labelled((model.labels[field] || field) + (domain.required.includes(field) ? " *" : ""), input, id);
-      const error = node("p", "", "content-field-error"); error.id = id + "-error"; input.setAttribute("aria-describedby", error.id); if (kind === "products" && field === "image_url") append(wrap, node("p", "ช่องนี้ไม่แสดงบนเว็บไซต์ ให้เพิ่มรูปในส่วน “รูปภาพสินค้า” ด้านล่างแทน", "content-hint")); append(wrap, error); append(grid, wrap); fields[field] = input; fieldErrors[field] = error;
+      const error = node("p", "", "content-field-error"); error.id = id + "-error"; input.setAttribute("aria-describedby", error.id); if (field === "image_url") append(wrap, node("p", `ช่องนี้ไม่แสดงบนเว็บไซต์ ให้เพิ่มรูปในส่วน “รูปภาพ${PHOTOS[kind].word}” ด้านล่างแทน`, "content-hint")); append(wrap, error); append(grid, wrap); fields[field] = input; fieldErrors[field] = error;
     }
     append(editorForm, grid);
     if (writer() && (!record || ["draft","published","hidden"].includes(record.status))) placePicker(editorForm, turn);

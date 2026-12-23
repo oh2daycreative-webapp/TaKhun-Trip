@@ -10,12 +10,12 @@ var R2SigV4_ALGORITHM_ = "AWS4-HMAC-SHA256";
 var R2SigV4_EMPTY_SHA256_ = "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855";
 // Place photos: uploads/places/<lower-case place id>/<first 32 hex of the large file's SHA-256>-(800|1600).(webp|jpg).
 // Route photos (phase 2a, D31): the same shape under uploads/routes/<lower-case route id>/.
-// Product photos (D36): the same shape under uploads/products/<lower-case product id>/.
+// Product (D36) and event (D37) photos: the same shape under uploads/products/ and uploads/events/.
 // Site images (D35): uploads/site/hero/… (webp, jpg) and uploads/site/logo/… (png), same file names.
 // Health check (T11): uploads/healthcheck/<64 hex>.webp. Nothing else can be written or deleted.
 var R2SigV4_PLACE_KEY_PATTERN_ = /^uploads\/places\/[a-z0-9][a-z0-9-]{0,63}\/[a-f0-9]{32}-(?:800|1600)\.(?:webp|jpg)$/;
 var R2SigV4_ROUTE_KEY_PATTERN_ = /^uploads\/routes\/[a-z0-9][a-z0-9-]{0,63}\/[a-f0-9]{32}-(?:800|1600)\.(?:webp|jpg)$/;
-var R2SigV4_PRODUCT_KEY_PATTERN_ = /^uploads\/products\/[a-z0-9][a-z0-9-]{0,63}\/[a-f0-9]{32}-(?:800|1600)\.(?:webp|jpg)$/;
+var R2SigV4_PRODUCT_KEY_PATTERN_ = /^uploads\/(?:products|events)\/[a-z0-9][a-z0-9-]{0,63}\/[a-f0-9]{32}-(?:800|1600)\.(?:webp|jpg)$/;
 var R2SigV4_SITE_KEY_PATTERN_ = /^uploads\/site\/(?:hero\/[a-f0-9]{32}-(?:800|1600)\.(?:webp|jpg)|logo\/[a-f0-9]{32}-(?:800|1600)\.png)$/;
 var R2SigV4_HEALTH_KEY_PATTERN_ = /^uploads\/healthcheck\/[a-f0-9]{64}\.webp$/;
 

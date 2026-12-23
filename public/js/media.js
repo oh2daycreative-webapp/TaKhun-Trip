@@ -189,7 +189,7 @@
     return image;
   }
 
-  // ---- uploaded route photos (phase 2a task 9; spec v6.0 D31, D32 Q2) and product photos (D36) ----
+  // ---- uploaded route photos (phase 2a task 9; spec v6.0 D31, D32 Q2) product (D36) and event (D37) photos ----
   // A parallel branch: the place code above is not used here. Same rules for each kind: only with an https
   // MEDIA_ORIGIN, at most one call of each mode per page (list = every published cover; detail = one item's cover +
   // gallery after use(id)), the call goes out only when the first image renders, any failure = no uploads.
@@ -244,12 +244,47 @@
   }
   const routeLayer = uploadLayer("routes", "route_id", /^route-/, "getRouteUploads");
   const productLayer = uploadLayer("products", "product_id", /^prod-/, "getProductUploads");
+  const eventLayer = uploadLayer("events", "event_id", /^event-/, "getEventUploads");
   const useRouteUploads = (routeId) => routeLayer.use(routeId);
   const useProductUploads = (productId) => productLayer.use(productId);
+  const useEventUploads = (eventId) => eventLayer.use(eventId);
   // The uploaded photos of one route for its photo grid, in sort order, without the cover.
   const uploadedRouteGallery = (routeId) => routeLayer.photos(routeId).then(({ cover, photos }) => photos.filter((photo) => !cover || photo.key_large !== cover.key_large));
-  // { cover, photos } of one product: the detail page shows every photo, the cover included, as a thumbnail.
+  // { cover, photos } of one product or event: the detail page shows every photo, the cover included, as a thumbnail.
   const uploadedProductPhotos = (productId) => productLayer.photos(productId);
+  const uploadedEventPhotos = (eventId) => eventLayer.photos(eventId);
+
+  // Every photo of a product or event under the big one, in the admin's order (D36, D37). A click or Enter shows it big.
+  // With fewer than two photos the row stays hidden. options: { row, media, photos: promise of { cover, photos }, lang,
+  // className, sizes, alt, label(number, total), restore() } - restore draws the page's own picture again.
+  function renderPhotoRow(options) {
+    const { row, media, lang, label, restore } = options;
+    if (!row || !media) return;
+    const generation = Number(row._takhunGeneration || 0) + 1;
+    row._takhunGeneration = generation;
+    row.hidden = true; row.replaceChildren();
+    const make = (tag, className) => { const element = global.document.createElement(tag); element.className = className; return element; };
+    options.photos.then(({ cover, photos }) => {
+      if (row._takhunGeneration !== generation || photos.length < 2) return;
+      const caption = make("p", "product-photos__caption"); caption.setAttribute("aria-live", "polite");
+      const list = make("div", "product-photos__list");
+      const select = (photo, button, render) => {
+        list.querySelectorAll("button").forEach((item) => item.setAttribute("aria-pressed", String(item === button)));
+        const text = lang === "en" ? photo.caption_en || photo.caption_th : photo.caption_th;
+        caption.textContent = text; caption.hidden = !text;
+        if (render) renderUploadedImage(media, photo, { className: options.className, loading: "eager", sizes: options.sizes, lang, fallbackAlt: options.alt, onError: () => { button.remove(); restore(); } });
+      };
+      photos.forEach((photo, index) => {
+        const button = make("button", "product-photos__item"); button.type = "button"; button.setAttribute("aria-pressed", "false");
+        button.setAttribute("aria-label", label(index + 1, photos.length));
+        renderUploadedImage(button, photo, { className: "product-photos__image", decorative: true, loading: "lazy", sizes: "6rem", lang, onError: () => { button.remove(); if (list.children.length < 2) row.hidden = true; } });
+        button.addEventListener("click", () => select(photo, button, true));
+        list.append(button);
+        if (cover && photo.key_large === cover.key_large) select(photo, button, false);
+      });
+      row.append(list, caption); row.hidden = false;
+    });
+  }
 
   function applyRequestOptions(image, options) {
     if (options.loading === "eager" || options.loading === "lazy") image.loading = options.loading;
@@ -345,11 +380,12 @@
         });
       });
     }
-    // Uploaded cover of a route or main photo of a product (cards, detail hero, home and search): same swap as places.
+    // Uploaded cover of a route or main photo of a product or event (cards, detail hero, home and search): same swap as places.
     const routeMatch = options.type === "route" && role === "card" ? /^route-(.+)-cover$/.exec(String(options.mediaId || "")) : null;
     const productMatch = options.type === "product" && role === "product" ? /^product-(.+)-cover$/.exec(String(options.mediaId || "")) : null;
-    if (routeMatch || productMatch) {
-      (routeMatch ? routeLayer.coverFor(routeMatch[1]) : productLayer.coverFor(productMatch[1])).then((photo) => {
+    const eventMatch = options.type === "event" ? /^event-(.+)-cover$/.exec(String(options.mediaId || "")) : null;
+    if (routeMatch || productMatch || eventMatch) {
+      (routeMatch ? routeLayer.coverFor(routeMatch[1]) : productMatch ? productLayer.coverFor(productMatch[1]) : eventLayer.coverFor(eventMatch[1])).then((photo) => {
         if (!photo || mount._takhunMediaGeneration !== generation) return;
         whenNear(mount, options, () => {
           if (mount._takhunMediaGeneration !== generation) return;
@@ -405,5 +441,5 @@
   }
 
   global.TakhunMedia = Object.freeze({ mediaIdFor, placeholderPath, isLocalGeneratedPath, isLocalPlaceholderPath, normalizeManifest, loadManifest, pictureModel, pictureModelForEntityRole, renderImage,
-    usePlaceUploads, uploadedGallery, renderUploadedImage, useRouteUploads, uploadedRouteGallery, useProductUploads, uploadedProductPhotos });
+    usePlaceUploads, uploadedGallery, renderUploadedImage, useRouteUploads, uploadedRouteGallery, useProductUploads, uploadedProductPhotos, useEventUploads, uploadedEventPhotos, renderPhotoRow });
 })(window);
