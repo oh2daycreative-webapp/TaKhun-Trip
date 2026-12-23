@@ -180,6 +180,12 @@
     return get("getRouteUploads", params, { ...options, timeoutMs: UPLOADS_TIMEOUT_MS });
   }
 
+  // Uploaded product photos (D36): the same two modes, for products.
+  function getProductUploads(productId, options = {}) {
+    const params = productId ? { product_id: productId } : {};
+    return get("getProductUploads", params, { ...options, timeoutMs: UPLOADS_TIMEOUT_MS });
+  }
+
   // Hero photo and logo set in Admin > Settings (D35): { hero, logo }, null = the site's own picture.
   function getSiteImages(options = {}) {
     return get("getSiteImages", {}, options);
@@ -223,6 +229,7 @@
     getGallery,
     getPlaceUploads,
     getRouteUploads,
+    getProductUploads,
     getSiteImages,
     getReviews,
     searchAll,

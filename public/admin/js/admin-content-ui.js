@@ -5,6 +5,11 @@
   let page = 1, filters = { keyword: "", status: "" }, generation = 0, listBusy = false, dirty = false;
   let fields = {}, fieldErrors = {}, editorStatus, editorButtons = [], editorForm, currentView = "list";
   let createUncertain = false;
+  // Thai names of the places, read once per page: a record holds only the place id.
+  let places = new Map(), placesState = "idle";
+  // D36: the product photo section. Its own state and requests, live at once. It stands after the form's container, not
+  // inside it: drawing the form again (a save, a reload) leaves it and a running upload alone, and form styles stay out.
+  let uploads = null, uploadsKey = "", uploadsRoot = null, uploadsTurn = 0;
   const writer = () => role === "editor" || role === "super_admin";
   const node = (tag, text, cls) => { const e = global.document.createElement(tag); if (text !== undefined) e.textContent = text; if (cls) e.className = cls; return e; };
   const append = (parent, ...children) => children.forEach(e => parent.appendChild(e));
@@ -17,13 +22,61 @@
     try { if (value) global.sessionStorage.setItem("takhun-content-uncertain-" + kind, "1"); else global.sessionStorage.removeItem("takhun-content-uncertain-" + kind); return true; } catch (_storage) { return false; }
   }
   function newController() { controller = model.createController(kind, role, global.TakhunAdminApi, token); }
-  function mayLeave() { return !controller || !controller.state.busy && (!dirty || global.confirm("มีข้อมูลที่ยังไม่บันทึก ต้องการออกจากแบบฟอร์มหรือไม่?")); }
+  function mayLeave() {
+    if (controller && controller.state.busy) return false;
+    const photos = uploads && uploads.snapshot();
+    if (photos && photos.busy) return global.confirm("กำลังส่งรูปอยู่ ถ้าออกตอนนี้รูปที่เหลือจะไม่ถูกส่ง ต้องการออกหรือไม่?");
+    return !dirty && !(photos && photos.dirty) || global.confirm("มีข้อมูลที่ยังไม่บันทึก ต้องการออกจากแบบฟอร์มหรือไม่?");
+  }
+  function placeName(id) {
+    const place = places.get(id);
+    if (!place) return placesState === "loading" ? "กำลังโหลดชื่อสถานที่…" : id;
+    return (place.name_th || id) + (place.status === "published" ? "" : ` · ${model.statuses[place.status] || place.status}`);
+  }
+  // The record's place first, then the places that can be linked (not archived).
+  function fillPlaces(items) {
+    const select = fields.related_place_id; if (!select) return;
+    const current = select.value;
+    select.replaceChildren(option("", "ไม่เชื่อมโยงสถานที่")); if (current) append(select, option(current, placeName(current)));
+    items.filter(p => ["draft","published"].includes(p.status) && p.place_id !== current).forEach(p => append(select, option(p.place_id, placeName(p.place_id))));
+    select.value = current;
+  }
+  async function loadPlaces() {
+    if (placesState === "ready" || placesState === "loading") return;
+    placesState = "loading"; const found = new Map();
+    try {
+      for (let next = 1, last = 1; next <= last; next += 1) {
+        const result = await global.TakhunAdminApi.getPlaces(token, { status: "all", page: next, page_size: 100 });
+        result.items.forEach(p => found.set(p.place_id, p)); last = result.total_pages;
+      }
+      places = found; placesState = "ready";
+    } catch (_error) { placesState = "failed"; } // the id is shown instead; the form still works
+    if (currentView === "editor") fillPlaces([...places.values()]);
+  }
+  // js/config.js declares a top-level const: a global binding, not a window property.
+  function mediaOrigin() { let config = global.APP_CONFIG; try { if (typeof APP_CONFIG !== "undefined") config = APP_CONFIG; } catch (_error) { /* window property only */ } return config && config.MEDIA_ORIGIN || ""; }
+  function unmountUploads() {
+    uploadsTurn += 1; uploadsKey = "";
+    if (uploads) uploads.destroy();
+    if (uploadsRoot) uploadsRoot.remove();
+    uploads = null; uploadsRoot = null;
+  }
+  function mountUploads(record) {
+    if (kind !== "products" || !writer() || !global.TakhunAdminProductUploads || !global.TakhunImageResize) return;
+    if (!record) { append(host, node("p", "เพิ่มรูปสินค้าได้หลังบันทึกฉบับร่างครั้งแรก", "content-notice")); return; }
+    const closed = ["archived", "deleted"].includes(record.status), key = `${record[domain.id]}|${closed}`;
+    if (key === uploadsKey) return;
+    unmountUploads(); uploadsKey = key; uploadsRoot = node("section"); host.after(uploadsRoot);
+    const turn = uploadsTurn;
+    global.TakhunAdminProductUploads.init({ root: uploadsRoot, api: global.TakhunAdminApi, resize: global.TakhunImageResize, token, productId: record[domain.id], archived: closed, mediaOrigin: mediaOrigin() })
+      .then(component => { if (turn === uploadsTurn) uploads = component; else component.destroy(); });
+  }
   function badge(state) { return node("span", model.statuses[state] || state, "content-badge content-badge--" + state); }
   function safeReadMessage(error) { return error && error.code === "UNAUTHORIZED" ? "สิทธิ์หมดอายุ กรุณาเข้าสู่ระบบใหม่" : "โหลดข้อมูลไม่สำเร็จ กรุณาลองโหลดใหม่"; }
 
   async function showList() {
     if (!mayLeave()) return;
-    dirty = false; currentView = "list"; const turn = ++generation;
+    dirty = false; currentView = "list"; unmountUploads(); const turn = ++generation;
     host.replaceChildren();
     const heading = node("h2", kind === "products" ? "สินค้าและบริการชุมชน" : "กิจกรรมท่องเที่ยว"); heading.tabIndex = -1;
     const top = node("div", undefined, "content-toolbar"); append(top, heading);
@@ -75,7 +128,7 @@
     const choices = field === domain.category ? domain.categories : field === "district" ? ["ban_ta_khun", "khiri_rat_nikhom", "phanom"] : null;
     if (choices) { input = node("select"); append(input, option("", "เลือก…")); choices.forEach(c => append(input, option(c, model.categoryLabels[c] || ({ban_ta_khun:"บ้านตาขุน",khiri_rat_nikhom:"คีรีรัฐนิคม",phanom:"พนม"})[c] || c))); }
     else if (field.startsWith("description_")) input = node("textarea");
-    else if (field === "related_place_id") { input = node("select"); append(input, option("", "ไม่เชื่อมโยงสถานที่")); if (content[field]) append(input, option(content[field], content[field] + " (ค่าปัจจุบัน)")); }
+    else if (field === "related_place_id") { input = node("select"); append(input, option("", "ไม่เชื่อมโยงสถานที่")); if (content[field]) append(input, option(content[field], placeName(content[field]))); }
     else { input = node("input"); input.type = field === "is_featured" ? "checkbox" : ["latitude","longitude","sort_order"].includes(field) ? "number" : "text"; }
     if (input.type === "checkbox") input.checked = content[field] === true;
     else input.value = content[field] === undefined ? "" : String(content[field]);
@@ -97,10 +150,8 @@
         const result = await global.TakhunAdminApi.getPlaces(token, {keyword: search.value.trim(), status: "all", page: placePage, page_size: 20});
         if (turn !== generation) return;
         if (controller.state.busy) return;
-        const select = fields.related_place_id, current = select.value;
-        select.replaceChildren(option("", "ไม่เชื่อมโยงสถานที่")); if (current) append(select, option(current, current + " (ค่าปัจจุบัน)"));
-        result.items.filter(p => ["draft","published"].includes(p.status) && p.place_id !== current).forEach(p => append(select, option(p.place_id, `${p.name_th || p.place_id} · ${model.statuses[p.status]}`)));
-        select.value = current; notice.textContent = `หน้าสถานที่ ${placePage} จาก ${result.total_pages} · เผยแพร่ได้เมื่อสถานที่ที่เชื่อมโยงเผยแพร่แล้วเท่านั้น`;
+        result.items.forEach(p => places.set(p.place_id, p)); fillPlaces(result.items);
+        notice.textContent = result.items.length ? `พบสถานที่ เลือกได้ในช่อง “สถานที่ที่เกี่ยวข้อง” ด้านบน · หน้าสถานที่ ${placePage} จาก ${result.total_pages} · เผยแพร่ได้เมื่อสถานที่ที่เชื่อมโยงเผยแพร่แล้วเท่านั้น` : "ไม่พบสถานที่ตามคำค้น";
         more.disabled = placePage >= result.total_pages;
       } catch(error) { if(turn === generation) notice.textContent = safeReadMessage(error); }
       finally { busy = false; find.disabled = false; }
@@ -118,8 +169,9 @@
     fields = {}; fieldErrors = {}; editorButtons = []; host.replaceChildren();
     const heading = node("h2", record ? "รายละเอียด / แก้ไขรายการ" : "เพิ่มรายการฉบับร่าง"); heading.tabIndex = -1;
     const back = button("กลับรายการ", showList); editorButtons.push(back);
-    append(host, heading, back);
-    if (record) append(host, node("p", record[domain.id], "content-id"), badge(record.status));
+    const top = node("div", undefined, "content-toolbar"); append(top, back); append(host, heading, top);
+    if (kind === "products" && record && writer()) append(top, button("ไปที่รูปสินค้า", () => { if (uploadsRoot) uploadsRoot.scrollIntoView(); }));
+    if (record) { const identity = node("p", undefined, "content-identity"); append(identity, node("strong", content[domain.title] || record[domain.id]), badge(record.status)); append(host, identity); }
     if(record && createUncertain) { const reconcileFound = button("ยืนยันว่าเป็นรายการที่สร้างไว้แล้ว", () => {
       if(controller.state.busy) return;
       if(global.confirm("ตรวจสอบรายละเอียดแล้วว่ารายการนี้คือผลการสร้างครั้งก่อนใช่หรือไม่?")) { marker(false); reconcileFound.hidden = true; }
@@ -131,7 +183,7 @@
     for (const field of domain.fields) {
       const input = inputFor(field, content), id = "content-field-" + field;
       const wrap = labelled((model.labels[field] || field) + (domain.required.includes(field) ? " *" : ""), input, id);
-      const error = node("p", "", "content-field-error"); error.id = id + "-error"; input.setAttribute("aria-describedby", error.id); append(wrap, error); append(grid, wrap); fields[field] = input; fieldErrors[field] = error;
+      const error = node("p", "", "content-field-error"); error.id = id + "-error"; input.setAttribute("aria-describedby", error.id); if (kind === "products" && field === "image_url") append(wrap, node("p", "ช่องนี้ไม่แสดงบนเว็บไซต์ ให้เพิ่มรูปในส่วน “รูปภาพสินค้า” ด้านล่างแทน", "content-hint")); append(wrap, error); append(grid, wrap); fields[field] = input; fieldErrors[field] = error;
     }
     append(editorForm, grid);
     if (writer() && (!record || ["draft","published","hidden"].includes(record.status))) placePicker(editorForm, turn);
@@ -148,7 +200,8 @@
       if (loaded) { dirty = false; renderEditor(); } else syncEditor();
     }); reload.setAttribute("data-reconcile", "true"); editorButtons.push(reload); append(controls,reload); }
     editorForm.addEventListener("submit", e => { e.preventDefault(); return mutate(readValues()); });
-    append(editorForm, controls); append(host, editorForm); syncEditor(); heading.focus();
+    append(editorForm, controls); append(host, editorForm); mountUploads(record); syncEditor(); heading.focus();
+    if (placesState === "ready") fillPlaces([...places.values()]); else loadPlaces();
   }
   function readValues() { const values = {}; domain.fields.forEach(f => { values[f] = f === "is_featured" ? fields[f].checked : fields[f].value; }); return values; }
   function syncEditor() {
@@ -184,7 +237,7 @@
   }
   async function openEditor(id) {
     if(!mayLeave() || !id && createUncertain) return;
-    const turn = ++generation; currentView = "editor"; listBusy = false; dirty = false; newController();
+    const turn = ++generation; currentView = "editor"; listBusy = false; dirty = false; unmountUploads(); newController();
     if(id) {
       host.replaceChildren(statusNode()); host.children[0].textContent = "กำลังโหลดรายละเอียด…";
       await controller.load(id); if(turn !== generation) return;

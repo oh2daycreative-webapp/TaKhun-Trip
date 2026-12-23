@@ -1,6 +1,6 @@
 "use strict";
 
-// Admin uploaded photos (spec v5.2, task 11; routes: spec v6.0 D31, phase 2a task 7). One component for places
+// Admin uploaded photos (spec v5.2, task 11; routes: spec v6.0 D31, phase 2a task 7; products: D36, TakhunAdminProductUploads). One component for places
 // (TakhunAdminPlaceUploads) and routes (TakhunAdminRouteUploads); a small adapter holds what differs (id field, API
 // methods, wording, key folder). Separate from the draft form: uploads, order, cover, captions and deletes are live at
 // once (D6, D20). Shown only to super_admin/editor (server can_write). One action at a time; photos upload one by one
@@ -50,7 +50,12 @@
     NOT_FOUND: "ไม่พบเส้นทางหรือรูปนี้ กรุณาโหลดรายการใหม่",
     FORBIDDEN: "คุณไม่มีสิทธิ์จัดการรูปของเส้นทางนี้"
   }));
-  // What differs between places and routes. Everything else is one implementation.
+  const PRODUCT_ERROR_MESSAGES = Object.freeze(Object.assign({}, SHARED_ERROR_MESSAGES, {
+    LIMIT_PRODUCT: "สินค้านี้มีรูปครบ 10 รูปแล้ว ลบรูปเดิมก่อนจึงจะเพิ่มได้",
+    NOT_FOUND: "ไม่พบสินค้าหรือรูปนี้ กรุณาโหลดรายการใหม่",
+    FORBIDDEN: "คุณไม่มีสิทธิ์จัดการรูปของสินค้านี้"
+  }));
+  // What differs between places, routes and products. Everything else is one implementation.
   const PLACE_KIND = Object.freeze({
     option: "placeId", idKey: "place_id", limitKey: "per_place", log: "[place uploads]", messages: ERROR_MESSAGES,
     list: "getPlaceUploads", upload: "uploadPlaceImage", remove: "deletePlaceUpload", retry: "retryPlaceUploadDeletes", save: "savePlaceUploads",
@@ -62,6 +67,14 @@
     list: "getRouteUploads", upload: "uploadRouteImage", remove: "deleteRouteUpload", retry: "retryRouteUploadDeletes", save: "saveRouteUploads",
     keyPattern: /^uploads\/routes\/[a-z0-9][a-z0-9-]{0,63}\/[a-f0-9]{32}-(?:800|1600)\.(?:webp|jpg)$/,
     closedNotice: "เส้นทางนี้เก็บถาวรหรือถูกลบแล้ว อัปโหลดและแก้ลำดับไม่ได้ แต่ลบรูปได้", roomFull: "เกินจำนวนสูงสุด 20 รูปต่อเส้นทาง"
+  });
+  // D36: 10 photos, "รูปหลัก" instead of "รูปปก"; without a chosen one the site uses the first photo.
+  const PRODUCT_KIND = Object.freeze({
+    option: "productId", idKey: "product_id", limitKey: "per_product", log: "[product uploads]", messages: PRODUCT_ERROR_MESSAGES,
+    list: "getProductUploads", upload: "uploadProductImage", remove: "deleteProductUpload", retry: "retryProductUploadDeletes", save: "saveProductUploads",
+    keyPattern: /^uploads\/products\/[a-z0-9][a-z0-9-]{0,63}\/[a-f0-9]{32}-(?:800|1600)\.(?:webp|jpg)$/,
+    closedNotice: "สินค้านี้เก็บถาวรหรือถูกลบแล้ว อัปโหลดและแก้ลำดับไม่ได้ แต่ลบรูปได้", roomFull: "เกินจำนวนสูงสุด 10 รูปต่อสินค้า",
+    title: "รูปภาพสินค้า", max: 10, cover: "รูปหลัก", noCover: "ไม่เลือกรูปหลัก (เว็บใช้รูปลำดับแรก)"
   });
 
   function make(tag, className, text) {
@@ -93,7 +106,7 @@
   // D24 condition 2 (spec v5.3): on a phone, a failed round also says to use a computer. Not for refusals a computer
   // would not change (file rules, limits, switch off, rights, conflict).
   const PHONE_HINT = "ถ้าอัปโหลดจากมือถือไม่ได้ ให้ใช้คอมพิวเตอร์";
-  const NOT_DEVICE_CODES = Object.freeze(["FILE_TYPE", "FILE_SIZE", "WIDTH", "ASPECT", "ROOM", "LIMIT_PLACE", "LIMIT_ROUTE", "LIMIT_DAILY", "UPLOAD_DISABLED", "FORBIDDEN", "UNAUTHORIZED", "CONFLICT"]);
+  const NOT_DEVICE_CODES = Object.freeze(["FILE_TYPE", "FILE_SIZE", "WIDTH", "ASPECT", "ROOM", "LIMIT_PLACE", "LIMIT_ROUTE", "LIMIT_PRODUCT", "LIMIT_DAILY", "UPLOAD_DISABLED", "FORBIDDEN", "UNAUTHORIZED", "CONFLICT"]);
   function isPhone() {
     const nav = global.navigator || {};
     if (nav.userAgentData && typeof nav.userAgentData.mobile === "boolean" && nav.userAgentData.mobile) return true;
@@ -111,6 +124,8 @@
   function init(options) { return mount(options, PLACE_KIND); }
   function initRoute(options) { return mount(options, ROUTE_KIND); }
 
+  function initProduct(options) { return mount(options, PRODUCT_KIND); }
+
   function mount(options, kind) {
     const root = options.root;
     const api = options.api;
@@ -118,6 +133,7 @@
     const token = options.token;
     const ownerId = options[kind.option];
     const MESSAGES = kind.messages;
+    const COVER = kind.cover || "รูปปก";
     const owner = (extra) => Object.assign({ [kind.idKey]: ownerId }, extra || {});
     const failText = (error) => errorMessage(error, MESSAGES);
     const logError = (step, error) => logErrorFor(step, error, kind.log);
@@ -137,10 +153,10 @@
     // ---- DOM ----
     root.replaceChildren();
     root.classList.add("admin-uploads");
-    const title = make("h2", "", "รูปภาพที่อัปโหลด");
+    const title = make("h2", "", kind.title || "รูปภาพที่อัปโหลด");
     title.id = "admin-uploads-title";
     root.setAttribute("aria-labelledby", title.id);
-    const help = make("p", "admin-uploads__help", "รูปขึ้นเว็บทันทีที่อัปโหลดหรือบันทึก (ไม่ผ่านแบบร่าง) · สูงสุด 20 รูป · กว้างอย่างน้อย 1000 px · ไฟล์ไม่เกิน 20 MB · ห้ามใส่ข้อมูลส่วนบุคคลในคำบรรยาย");
+    const help = make("p", "admin-uploads__help", `รูปขึ้นเว็บทันทีที่อัปโหลดหรือบันทึก (ไม่ผ่านแบบร่าง) · สูงสุด ${kind.max || 20} รูป · กว้างอย่างน้อย 1000 px · ไฟล์ไม่เกิน 20 MB · ห้ามใส่ข้อมูลส่วนบุคคลในคำบรรยาย`);
     // Result box (owner UX round): coloured box + icon (not colour alone), right above the photo list, kept until the
     // next action, announced to screen readers. Tones: ok ✓ / warn ⚠ / error ✕ / info ℹ (progress).
     const status = make("div", "admin-uploads__result");
@@ -182,14 +198,14 @@
     readErrorBox.append(readRetry);
     const noCover = make("label", "admin-uploads__no-cover");
     const noCoverInput = make("input"); noCoverInput.type = "radio"; noCoverInput.name = "admin-uploads-cover"; noCoverInput.value = "";
-    noCover.append(noCoverInput, make("span", "", " ไม่ใช้รูปที่อัปโหลดเป็นรูปปก (ใช้รูปปกเดิม)"));
+    noCover.append(noCoverInput, make("span", "", " " + (kind.noCover || "ไม่ใช้รูปที่อัปโหลดเป็นรูปปก (ใช้รูปปกเดิม)")));
     const list = make("ol", "admin-uploads__list");
     list.setAttribute("aria-label", "รูปที่อัปโหลด ตามลำดับที่แสดงบนเว็บ");
     const empty = make("p", "admin-uploads__empty", "ยังไม่มีรูปที่อัปโหลด");
     const saveBar = make("div", "admin-uploads__savebar"); saveBar.hidden = true;
-    const saveButton = button("บันทึกลำดับ รูปปก และคำบรรยาย", "admin-uploads__save");
+    const saveButton = button(`บันทึกลำดับ ${COVER} และคำบรรยาย`, "admin-uploads__save");
     const discardButton = button("ยกเลิกการแก้ไข", "admin-uploads__discard");
-    saveBar.append(make("p", "", "มีการแก้ไขลำดับ รูปปก หรือคำบรรยายที่ยังไม่บันทึก (อัปโหลดและลบได้หลังบันทึกหรือยกเลิก)"), saveButton, discardButton);
+    saveBar.append(make("p", "", `มีการแก้ไขลำดับ ${COVER} หรือคำบรรยายที่ยังไม่บันทึก (อัปโหลดและลบได้หลังบันทึกหรือยกเลิก)`), saveButton, discardButton);
     root.append(title, help, notice, readErrorBox, uploadBox, status, alert, queueList, recheckBox, pendingBox, conflictBox, noCover, list, empty, saveBar);
 
     // ---- model helpers ----
@@ -259,7 +275,7 @@
       root.setAttribute("aria-busy", busy ? "true" : "false");
       readErrorBox.hidden = !state.readError;
       notice.hidden = !(state.archived || (state.loaded && !state.enabled));
-      notice.textContent = state.archived ? kind.closedNotice : "ปิดการอัปโหลดรูปอยู่ในขณะนี้ (ยังลบ เรียงลำดับ เปลี่ยนรูปปก และแก้คำบรรยายได้)";
+      notice.textContent = state.archived ? kind.closedNotice : `ปิดการอัปโหลดรูปอยู่ในขณะนี้ (ยังลบ เรียงลำดับ เปลี่ยน${COVER} และแก้คำบรรยายได้)`;
       uploadBox.hidden = !state.loaded || !canUpload();
       input.disabled = busy || isDirty;
       pickLabel.classList.toggle("is-disabled", input.disabled);
@@ -309,7 +325,7 @@
         const coverInput = make("input");
         coverInput.type = "radio"; coverInput.name = "admin-uploads-cover"; coverInput.value = id; coverInput.checked = state.cover === id;
         coverInput.dataset.role = "cover";
-        coverLabel.append(coverInput, make("span", "", " ใช้เป็นรูปปก"));
+        coverLabel.append(coverInput, make("span", "", ` ใช้เป็น${COVER}`));
         const fields = make("div", "admin-uploads__captions");
         for (const [lang, labelText] of [["th", "คำบรรยาย (ไทย)"], ["en", "Caption (English)"]]) {
           const label = make("label", "", labelText);
@@ -434,14 +450,14 @@
       try {
         const intended = { order: state.order.slice(), cover: state.cover, captions };
         expectSave = {
-          done: RECHECK_DONE.save,
+          done: RECHECK_DONE.save.replace("รูปปก", COVER),
           seen: () => serverIds().join(",") === intended.order.join(",") && serverCover() === intended.cover &&
             state.items.every((item) => intended.captions[item.upload_id] && intended.captions[item.upload_id].th === item.caption_th && intended.captions[item.upload_id].en === item.caption_en)
         };
         const result = await api[kind.save](token, owner({ expected_ids: serverIds(), order: state.order.slice(), cover_id: state.cover, captions }));
         state.items = result.items.slice().sort((a, b) => a.sort_order - b.sort_order);
         resetLocal();
-        say("บันทึกลำดับ รูปปก และคำบรรยายแล้ว", "ok");
+        say(`บันทึกลำดับ ${COVER} และคำบรรยายแล้ว`, "ok");
         if (result.audit_status === "unconfirmed") warn(AUDIT_WARNING);
         state.busy = false; render();
       } catch (error) {
@@ -607,4 +623,5 @@
 
   global.TakhunAdminPlaceUploads = Object.freeze({ init, IMAGE_REASON_MESSAGES, ERROR_MESSAGES });
   global.TakhunAdminRouteUploads = Object.freeze({ init: initRoute, IMAGE_REASON_MESSAGES, ERROR_MESSAGES: ROUTE_ERROR_MESSAGES });
+  global.TakhunAdminProductUploads = Object.freeze({ init: initProduct, IMAGE_REASON_MESSAGES, ERROR_MESSAGES: PRODUCT_ERROR_MESSAGES });
 })(typeof window !== "undefined" ? window : globalThis);

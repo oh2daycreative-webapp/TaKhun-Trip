@@ -107,6 +107,14 @@ await test("phase 2a: route photos are served like place photos (200, type from 
   assert.equal(missing.headers.get("Cache-Control"), "no-store");
 });
 
+await test("D36: product photos are served like route photos", async () => {
+  const key = `uploads/products/prod-001/${HEX}-800.webp`;
+  const own = { MEDIA_BUCKET: { get: async (k) => (k === key ? { body: "x", size: 1, httpEtag: "\"e\"" } : null) } };
+  const res = await worker.fetch(req(key), own);
+  assert.deepEqual([res.status, res.headers.get("Content-Type")], [200, "image/webp"]);
+  assert.equal((await worker.fetch(req(`uploads/products/prod-002/${HEX}-800.webp`), own)).status, 404);
+});
+
 await test("phase 2a: route keys outside the exact shape are 404, no-store, never reach the bucket", async () => {
   const before = calls.length;
   for (const [pathname, init] of [
@@ -114,7 +122,7 @@ await test("phase 2a: route keys outside the exact shape are 404, no-store, neve
     ["uploads/routes/", {}], [`uploads/route/route-btk-core/${HEX}-800.jpg`, {}], [`uploads/routes/ROUTE-BTK-CORE/${HEX}-800.jpg`, {}],
     [`uploads/routes/route_btk/${HEX}-800.jpg`, {}], [`uploads/routes/route-btk-core/${HEX}-900.jpg`, {}], [`uploads/routes/route-btk-core/${HEX}-800.png`, {}],
     [`uploads/routes/route-btk-core/sub/${HEX}-800.jpg`, {}], [`uploads/routes/../secret/${HEX}-800.jpg`, {}], [`${ROUTE_JPG}?x=1`, {}],
-    [`uploads/products/p-1/${HEX}-800.jpg`, {}], [`uploads/events/e-1/${HEX}-800.jpg`, {}]
+    [`uploads/products/PROD-1/${HEX}-800.jpg`, {}], [`uploads/products/prod-1/${HEX}-800.png`, {}], [`uploads/product/prod-1/${HEX}-800.jpg`, {}], [`uploads/events/e-1/${HEX}-800.jpg`, {}]
   ]) {
     const res = await worker.fetch(req(pathname, init), env);
     assert.equal(res.status, 404, `${init.method || "GET"} ${pathname}`);

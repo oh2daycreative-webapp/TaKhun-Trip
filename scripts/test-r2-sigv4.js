@@ -178,7 +178,7 @@ test("key allowlist (phase 2a): route photos uploads/routes/<lower-case id>/<32 
     `uploads/route/route-btk-core/${HASH32}-800.webp`, `uploads/routes/ROUTE-BTK-CORE/${HASH32}-800.webp`, `uploads/routes/route_btk/${HASH32}-800.webp`,
     `uploads/routes/-r/${HASH32}-800.webp`, `uploads/routes/${"a".repeat(65)}/${HASH32}-800.webp`, `uploads/routes/r-1/x/${HASH32}-800.webp`,
     `uploads/routes/../${HASH32}-800.webp`, `${ROUTE}/${HASH32}-900.webp`, `${ROUTE}/${HASH32}-800.png`, `${ROUTE}/${HASH32}.webp`,
-    `${ROUTE}/${HASH32.toUpperCase()}-800.webp`, `uploads/products/p-1/${HASH32}-800.webp`, `uploads/events/e-1/${HASH32}-800.webp`, `uploads/routes/`
+    `${ROUTE}/${HASH32.toUpperCase()}-800.webp`, `uploads/products/PROD-1/${HASH32}-800.webp`, `uploads/products/prod-1/${HASH32}-800.png`, `uploads/events/e-1/${HASH32}-800.webp`, `uploads/routes/`
   ]) {
     assert.throws(() => context.R2SigV4_assertKey_(key), (error) => error.message === "R2_KEY", String(key));
   }

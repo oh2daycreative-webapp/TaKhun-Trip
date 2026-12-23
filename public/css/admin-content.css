@@ -43,3 +43,6 @@
 @media (prefers-reduced-motion: reduce) {
   .admin-gallery *, .admin-gallery *::before, .admin-gallery *::after { scroll-behavior: auto !important; transition-duration: .01ms !important; animation-duration: .01ms !important; animation-iteration-count: 1 !important; }
 }
+.content-identity { display: flex; flex-wrap: wrap; align-items: center; gap: .75rem; }
+.content-identity strong { font-size: 1.15rem; overflow-wrap: anywhere; }
+.content-hint { margin: .35rem 0 0; font-size: .9rem; }

@@ -5,6 +5,8 @@
 // GET ?action=getRouteUploads (phase 2a)
 //   no route_id: { covers: { <route_id>: photo } }           covers of published routes (cards, home, search)
 //   route_id:    { route_id, cover: photo|null, gallery: [] } one published route (detail page)
+// GET ?action=getProductUploads (phase 2b-1, D36): the same two modes with product_id. A product without a chosen main
+// photo uses its first photo (firstIsCover), so a product with photos never shows the placeholder.
 // photo = { format, key_large, key_small, width, height, width_small, height_small, caption_th, caption_en }.
 // Only file keys (the site builds URLs from its own MEDIA_ORIGIN) and only keys that pass the R2 allowlist for that
 // item. A missing media_uploads sheet gives an empty result, so the site works exactly as before (C2). The
@@ -22,6 +24,7 @@ var MediaUploadPublicService_PLACE_ID_PATTERN_ = /^[A-Za-z0-9][A-Za-z0-9_-]{0,99
 // scope prefix (places keep "" so their cache keys are unchanged; ":" never occurs in an id, so scopes cannot collide).
 var MediaUploadPublicService_PLACES_ = { type: "place", sheet: "places", idColumn: "place_id", folder: "places", idKey: "place_id", scope: "" };
 var MediaUploadPublicService_ROUTES_ = { type: "route", sheet: "routes", idColumn: "route_id", folder: "routes", idKey: "route_id", scope: "route:" };
+var MediaUploadPublicService_PRODUCTS_ = { type: "product", sheet: "products", idColumn: "product_id", folder: "products", idKey: "product_id", scope: "product:", firstIsCover: true };
 
 function MediaUploadPublicService_cacheKey_(scope) {
   var cache = CacheService.getScriptCache();
@@ -86,12 +89,16 @@ function MediaUploadPublicService_load_(kind) {
   return byId;
 }
 
+function MediaUploadPublicService_cover_(rows, kind) {
+  return rows.filter(function (entry) { return entry.values.is_cover === "true"; })[0] || (kind.firstIsCover ? rows[0] : undefined);
+}
+
 function MediaUploadPublicService_build_(placeId, kind) {
   kind = kind || MediaUploadPublicService_PLACES_;
   var byId = MediaUploadPublicService_load_(kind);
   if (placeId) {
     var rows = byId[placeId] || [];
-    var cover = rows.filter(function (entry) { return entry.values.is_cover === "true"; })[0];
+    var cover = MediaUploadPublicService_cover_(rows, kind);
     var detail = {};
     detail[kind.idKey] = placeId;
     detail.cover = cover ? MediaUploadPublicService_photo_(cover.values) : null;
@@ -100,7 +107,7 @@ function MediaUploadPublicService_build_(placeId, kind) {
   }
   var covers = {};
   Object.keys(byId).forEach(function (id) {
-    var cover = byId[id].filter(function (entry) { return entry.values.is_cover === "true"; })[0];
+    var cover = MediaUploadPublicService_cover_(byId[id], kind);
     if (cover) covers[id] = MediaUploadPublicService_photo_(cover.values);
   });
   return { covers: covers };
@@ -135,4 +142,9 @@ function getPlaceUploads_(parameters) {
 function getRouteUploads_(parameters) {
   var raw = parameters && parameters.route_id !== undefined && parameters.route_id !== null ? String(parameters.route_id).trim() : "";
   return MediaUploadPublicService_read_(MediaUploadPublicService_ROUTES_, raw);
+}
+
+function getProductUploads_(parameters) {
+  var raw = parameters && parameters.product_id !== undefined && parameters.product_id !== null ? String(parameters.product_id).trim() : "";
+  return MediaUploadPublicService_read_(MediaUploadPublicService_PRODUCTS_, raw);
 }

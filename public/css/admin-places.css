@@ -125,6 +125,7 @@
 .admin-uploads__pick, .admin-place-edit .admin-uploads__pick { position: relative; display: inline-flex; align-items: center; justify-content: center; min-height: 44px; max-width: 100%; margin: 0; box-sizing: border-box; cursor: pointer; }
 
 .admin-uploads__input { position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0; cursor: inherit; }
+.admin-uploads .admin-uploads__input:disabled { opacity: 0; }
 .admin-uploads__input:focus-visible + *, .admin-uploads__pick:focus-within { outline: 3px solid var(--color-primary-dark); outline-offset: 2px; }
 .admin-uploads__queue { display: grid; gap: .35rem; margin: .5rem 0 1rem; padding-left: 1.25rem; }
 .admin-uploads__queue-item { display: flex; flex-wrap: wrap; gap: .25rem .75rem; }
