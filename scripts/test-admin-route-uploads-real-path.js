@@ -6,7 +6,7 @@
 // replaced by small stubs (signed-in session). Covers: reviewer sees no section and sends nothing; create mode has no
 // section; editor uploads, reorders, sets the cover, captions, deletes; a route save while a photo upload is still
 // running works (criterion 11); back to the list unmounts; another route re-mounts with its own id; an archived route
-// gets delete only; the Q3 note under "URL ภาพปก"; 360 px without sideways scroll.
+// gets delete only; no "URL ภาพปก" input; 360 px without sideways scroll.
 const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const os = require("node:os");
@@ -114,7 +114,7 @@ const editorScenario = (photos) => `(async () => {
   const form = $("[data-route-editor]");
   out.mountA = { reads: uploadReads().map((r) => r.payload.route_id), outsideForm: !form.contains(section()), afterForm: Boolean(form.compareDocumentPosition(section()) & Node.DOCUMENT_POSITION_FOLLOWING),
     title: $("h2", section()).textContent, quota: $(".admin-uploads__quota", section()).textContent,
-    note: (form.elements.namedItem("cover_image_url").closest("label").querySelector("small") || {}).textContent || "" };
+    coverInput: Boolean(form.elements.namedItem("cover_image_url")) };
   // Upload two photos (real resize, real server checks).
   const files = ${JSON.stringify(photos)};
   pick([["one.jpg", files.one], ["two.jpg", files.two]]);
@@ -233,7 +233,7 @@ async function runPage(backend, role, width, scenario) {
   assert.deepEqual([out.mountA.outsideForm, out.mountA.afterForm], [true, true], "section after and outside the route form");
   assert.equal(out.mountA.title, "รูปภาพที่อัปโหลด");
   assert.match(out.mountA.quota, /เพิ่มได้อีก 20 รูป · วันนี้อัปโหลดได้อีก 100 รูป/);
-  assert.match(out.mountA.note, /รูปภาพที่อัปโหลด/, "Q3: the cover URL field points to the uploaded photos section");
+  assert.equal(out.mountA.coverInput, false, "the unused cover URL has no input");
 
   assert.deepEqual(out.upload.queue, ["one.jpgอัปโหลดแล้ว", "two.jpgอัปโหลดแล้ว"]);
   assert.equal(out.upload.items.length, 2);

@@ -5,6 +5,7 @@
   const DIRECTORY_PAGE_SIZE = 100;
   const MARKER = "takhun-routes-uncertain-create";
   const CONTENT_FIELDS = "name_th name_en slug short_description_th short_description_en description_th description_en duration travel_style cover_image_url map_focus_lat map_focus_lng is_featured sort_order".split(" ");
+  const FORM_FIELDS = CONTENT_FIELDS.filter(key => key !== "cover_image_url"); // the cover photo is uploaded; an old link has no input and is sent back unchanged
   const TRANSITIONS = Object.freeze({
     draft: ["published", "archived", "deleted"], published: ["hidden", "archived", "deleted"],
     hidden: ["draft", "published", "archived", "deleted"], archived: ["draft", "deleted"], deleted: ["draft"]
@@ -142,11 +143,12 @@
   }
   function emptyContent() { return { name_th: "", name_en: "", slug: "", short_description_th: "", short_description_en: "", description_th: "", description_en: "", duration: "", travel_style: "", cover_image_url: "", map_focus_lat: "", map_focus_lng: "", is_featured: false, sort_order: "" }; }
   function fillContent(content) {
-    CONTENT_FIELDS.forEach(key => { const input = elements.editor.elements.namedItem(key); if (input.type === "checkbox") input.checked = content[key] === true; else input.value = content[key] === undefined ? "" : String(content[key]); });
+    FORM_FIELDS.forEach(key => { const input = elements.editor.elements.namedItem(key); if (input.type === "checkbox") input.checked = content[key] === true; else input.value = content[key] === undefined ? "" : String(content[key]); });
   }
   function readContent() {
     const result = {};
-    CONTENT_FIELDS.forEach(key => { const input = elements.editor.elements.namedItem(key); if (input.type === "checkbox") result[key] = input.checked; else if (["map_focus_lat", "map_focus_lng", "sort_order"].includes(key)) result[key] = input.value === "" ? "" : Number(input.value); else result[key] = input.value; });
+    FORM_FIELDS.forEach(key => { const input = elements.editor.elements.namedItem(key); if (input.type === "checkbox") result[key] = input.checked; else if (["map_focus_lat", "map_focus_lng", "sort_order"].includes(key)) result[key] = input.value === "" ? "" : Number(input.value); else result[key] = input.value; });
+    result.cover_image_url = record && record.content.cover_image_url || "";
     return result;
   }
   function stopInput(type, value, label) { const wrap = node("label", label), input = node("input"); input.type = type; input.value = value === "" ? "" : String(value); wrap.appendChild(input); return { wrap, input }; }

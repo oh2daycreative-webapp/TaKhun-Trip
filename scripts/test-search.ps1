@@ -73,8 +73,8 @@ Assert-Match $script 'TakhunContentData\.searchAll' "Search fallback must use th
 Assert-Match $app 'search\.html' "The public shell must link to search.html."
 Assert-Match $app '"search\.nav_label"' "Search navigation must use search.nav_label."
 Assert-Match $app '"search\.html"\s*:\s*\{[^}]*secondary:\s*"search"' "Search must expose current-page state."
-Assert-Match $app 'const desktopLinks = \[[\s\S]*PUBLIC_NAVIGATION\.secondary\.slice\(0, 1\)' "Desktop navigation must include Search."
-Assert-Match $app '<nav class="site-nav"[\s\S]*\$\{desktopLinks\}</nav>[\s\S]*language-switcher' "Desktop navigation must appear before the language switcher."
+Assert-Match $app '<form class="site-search" method="get" action="search\.html" role="search">[\s\S]*name="q"' "The desktop header must include a Search form."
+Assert-Match $app 'site-search[\s\S]*language-switcher[\s\S]*<nav class="site-nav"[\s\S]*\$\{desktopLinks\}</nav>' "Desktop order: search, language switcher, then the icon tabs."
 Assert-Match $app 'secondary:\s*\[\s*\{\s*key:\s*"search"' "Search must be the first mobile drawer destination."
 
 foreach ($key in @(
