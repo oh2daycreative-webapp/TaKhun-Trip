@@ -5,7 +5,7 @@
 //   production; it is never contacted).
 // - getPlaceUploads is answered by the REAL backend (apps-script/*.gs via routeRequest_ GET, scripts/test-media-backend-
 //   fake.js) after real uploads through adminUploadPlaceImage / adminSavePlaceUploads; images are the real stored bytes.
-// - Criterion 15: with no MEDIA_ORIGIN, an API error, a malformed answer, a 4 s timeout or a broken image, the hero,
+// - Criterion 15: with no MEDIA_ORIGIN, an API error, a malformed answer, an unanswered call or a broken image, the hero,
 //   gallery and nearby cards are byte-identical to the page without the upload layer.
 const assert = require("node:assert/strict");
 const fs = require("node:fs");
@@ -130,7 +130,7 @@ async function load(base, pagePath, scenario, fixtures, evaluate) {
         seen.api.push(parameter.action);
         if (parameter.action === "getPlaceUploads") {
           seen.uploads.push(parameter.place_id || "");
-          if (scenario.api === "hang") return false; // never answered: the page must give up after 4 s
+          if (scenario.api === "hang") return false; // never answered: the page stands as if there were no uploads (the call itself is given up after 15 s)
           if (scenario.api === "error") { fulfill(event.requestId, 500, "error", "text/plain"); return false; }
           if (scenario.api === "malformed") { fulfill(event.requestId, 200, '{"ok":true,"data":{"covers":{"' + P1 + '":{"key_large":"https://evil.example/x.webp"}}}}', "application/json"); return false; }
           fulfill(event.requestId, 200, fixtures.backend.handleGet(parameter), "application/json");
@@ -305,7 +305,7 @@ const cardsEval = (scenario) => `(async () => {
       assert.equal(fallback.html, placesToday.html, JSON.stringify(scenario) + ": places card identical to today");
     }
     }
-    console.log("Public upload layer real-path check passed (detail page + cards; no origin / error / malformed / 4 s timeout / broken image / undecodable image = today).");
+    console.log("Public upload layer real-path check passed (detail page + cards; no origin / error / malformed / unanswered call / broken image / undecodable image = today).");
   } finally {
     server.close();
   }

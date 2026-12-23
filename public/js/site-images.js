@@ -8,7 +8,7 @@
 (function createSiteImages(global) {
   const STORAGE_KEY = "takhun-site-images-v1";
   const REFRESH_MS = 5 * 60 * 1000;
-  const TIMEOUT_MS = 8000; // nothing waits for this answer
+  const TIMEOUT_MS = 15000; // nothing waits for this answer
   const PHOTO_KEYS = "caption_en,caption_th,format,height,height_small,key_large,key_small,width,width_small";
   const KEY_PATTERNS = Object.freeze({
     hero: /^uploads\/site\/hero\/([a-f0-9]{32})-(800|1600)\.(webp|jpg)$/,

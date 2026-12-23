@@ -37,7 +37,7 @@ const STUBS = {
 };
 const PLACES = JSON.stringify({ ok: true, message: "success", data: { items: [{ place_id: "BTK-001", name_th: "เขื่อนรัชชประภา", name_en: "", category: "nature", area_summary: { district: "ban_ta_khun", province: "" }, status: "published", has_active_draft: false, display_state: "published", cover: null, created_at: "2026-11-28T00:00:00.000Z", updated_at: "2026-11-28T00:00:00.000Z" }], page: 1, page_size: 100, total: 1, total_pages: 1 } });
 const TYPES = { ".html": "text/html; charset=utf-8", ".js": "text/javascript; charset=utf-8", ".css": "text/css", ".svg": "image/svg+xml", ".json": "application/json", ".webp": "image/webp" };
-let apiDown = false;
+let apiDown = false, apiDelay = 0;
 const server = http.createServer((request, response) => {
   const url = new URL(request.url, "http://x");
   if (url.pathname === "/__api") {
@@ -47,7 +47,7 @@ const server = http.createServer((request, response) => {
       if (apiDown && query.action === "getProductUploads") { response.writeHead(500); response.end("down"); return; }
       // The fake places sheet has three columns; adminGetPlaces needs the full schema, so its answer is written here.
       const text = request.method === "POST" && JSON.parse(body).action === "adminGetPlaces" ? PLACES : request.method === "POST" ? backend.handle(body) : backend.handleGet(query);
-      response.writeHead(200, { "content-type": "application/json" }); response.end(text);
+      setTimeout(() => { response.writeHead(200, { "content-type": "application/json" }); response.end(text); }, query.action === "getProductUploads" ? apiDelay : 0);
     });
     return;
   }
@@ -106,7 +106,7 @@ const server = http.createServer((request, response) => {
         if (preload) await session.send("Page.removeScriptToEvaluateOnNewDocument", { identifier: preload });
         preload = (await session.send("Page.addScriptToEvaluateOnNewDocument", { source: `window.__role=${JSON.stringify(role)};window.__token=${JSON.stringify(TOKENS[role])};window.confirms=[];window.confirm=(t)=>{confirms.push(t);return true;};
           addEventListener("beforeunload",(e)=>e.stopImmediatePropagation(),true);window.sent=[];window.hold=null;const real=window.fetch.bind(window);
-          window.fetch=async(u,o)=>{const s=String(u&&u.url||u);if(!s.startsWith("https://script.google.com/"))return real(u,o);const b=o&&o.body?JSON.parse(o.body):null;sent.push(b?b.action:new URL(s).searchParams.get("action"));if(b&&b.action===window.holdAction)await new Promise(r=>{window.release=r;});return real("/__api"+new URL(s).search,{method:o&&o.method||"GET",body:o&&o.body});};` })).identifier;
+          window.fetch=async(u,o)=>{const s=String(u&&u.url||u);if(!s.startsWith("https://script.google.com/"))return real(u,o);const b=o&&o.body?JSON.parse(o.body):null;sent.push(b?b.action:new URL(s).searchParams.get("action"));if(b&&b.action===window.holdAction)await new Promise(r=>{window.release=r;});return real("/__api"+new URL(s).search,{method:o&&o.method||"GET",body:o&&o.body,signal:o&&o.signal});};` })).identifier;
         await session.send("Emulation.setDeviceMetricsOverride", { width, height: 900, deviceScaleFactor: 1, mobile: width < 900, screenWidth: width, screenHeight: 900 });
         await session.send("Page.navigate", { url: base + page });
         await until(`document.readyState === "complete" && location.pathname === ${JSON.stringify(page.split("?")[0])}`);
@@ -195,6 +195,11 @@ const server = http.createServer((request, response) => {
         const broken = active("PROD-001").sort((x, y) => x.sort_order - y.sort_order)[2]; const kept = backend.objects.get(broken.key_large), small = backend.objects.get(broken.key_small);
         backend.objects.delete(broken.key_large); backend.objects.delete(broken.key_small);
         await open("/product-detail.html?id=PROD-001&x=1"); await until(`document.querySelectorAll(".product-photos__item").length === 2`); backend.objects.set(broken.key_large, kept); backend.objects.set(broken.key_small, small);
+      });
+      await test("site: a slow answer (6 s, a cold Apps Script) still brings the photos, and the page does not wait for it", async () => {
+        apiDelay = 6000; await open("/product-detail.html?id=PROD-001&x=2"); await until(`!document.querySelector("[data-product-detail-ready]").hidden`); await settle();
+        assert.equal(await run(`document.querySelector("[data-product-detail-media] [data-media-runtime]").dataset.mediaRuntime`), "placeholder");
+        await until(`(${mainSrc}) && !document.querySelector("[data-product-photos]").hidden`); apiDelay = 0;
       });
       await test("360 px: no sideways scrolling on the admin page and the product page", async () => {
         await open("/product-detail.html?id=PROD-001", { width: 360 }); await until(`!document.querySelector("[data-product-photos]").hidden && (${mainSrc})`); await settle();
